@@ -1,0 +1,30 @@
+import mongoose from 'mongoose'
+import { MongoMemoryServer } from 'mongodb-memory-server'
+import { User } from '../../models/User.js'
+import { Match } from '../../models/Match.js'
+import { Ball } from '../../models/Ball.js'
+import { Prediction } from '../../models/Prediction.js'
+import { ChatMessage } from '../../models/ChatMessage.js'
+
+const models = [User, Match, Ball, Prediction, ChatMessage]
+
+/**
+ * Starts an isolated in-memory MongoDB and builds every model index.
+ * Tests never read MONGODB_URI, so they cannot touch a real database.
+ */
+export async function startTestDatabase() {
+  const mongo = await MongoMemoryServer.create()
+  await mongoose.connect(mongo.getUri())
+  await Promise.all(models.map((model) => model.init()))
+
+  return {
+    async stop() {
+      await mongoose.disconnect()
+      await mongo.stop()
+    },
+  }
+}
+
+export async function clearDatabase() {
+  await Promise.all(models.map((model) => model.deleteMany({})))
+}

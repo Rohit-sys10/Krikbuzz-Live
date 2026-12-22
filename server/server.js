@@ -1,0 +1,54 @@
+import http from 'node:http'
+import { createApp } from './app.js'
+import { env } from './config/env.js'
+import { connectDatabase } from './config/db.js'
+
+const app = createApp()
+
+// The HTTP server is created separately from Express so the future WebSocket
+// server (/ws?matchId=demo&since=sequence) can attach to this same instance.
+export const server = http.createServer(app)
+
+let database = null
+let closing = false
+
+async function start() {
+  database = await connectDatabase()
+
+  server.listen(env.port, () => {
+    console.log(`[server] Krikbuzz Live API listening on http://localhost:${env.port} (${env.nodeEnv})`)
+    console.log(`[server] Health check: http://localhost:${env.port}/api/health`)
+  })
+}
+
+async function shutdown(signal) {
+  if (closing) return
+  closing = true
+  console.log(`[server] ${signal} received. Shutting down gracefully.`)
+
+  const forceExit = setTimeout(() => {
+    console.error('[server] Graceful shutdown timed out. Forcing exit.')
+    process.exit(1)
+  }, 10_000)
+  forceExit.unref()
+
+  await new Promise((resolve) => {
+    server.close(resolve)
+    server.closeIdleConnections?.()
+  })
+
+  if (database) {
+    await database.close()
+  }
+
+  clearTimeout(forceExit)
+  process.exit(0)
+}
+
+process.on('SIGINT', () => shutdown('SIGINT'))
+process.on('SIGTERM', () => shutdown('SIGTERM'))
+
+start().catch((error) => {
+  console.error(`[server] Failed to start: ${error.message}`)
+  process.exit(1)
+})
