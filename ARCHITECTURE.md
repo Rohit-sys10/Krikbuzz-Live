@@ -82,9 +82,10 @@ returns `{ id, name, email, role }` — the only user shape ever sent to clients
 `matchId` (unique; `demo` is reserved for the automatic match), `cycle`, `teams` (exactly two:
 `id`, `name`, `shortName`, `players[]` with stable `id`, `name`, `role`, optional batting order and
 bowling style), `format`, `status` (`upcoming | live | completed`), `innings`, `battingTeam`,
-`bowlingTeam`, `runs`, `wickets`, `legalBalls`, `lastSeq`, `maxOvers`, `striker`, `nonStriker`,
-`bowler`, `freeHit`, `target`, `playerStats`, `inningsHistory` and `result`. Integer score and
-configuration values are validated as safe integers. Indexes: `matchId` unique, `status`.
+`bowlingTeam`, `runs`, `wickets`, `legalBalls`, current-over `deliveryAttempts`, `lastSeq`,
+`maxOvers`, `striker`, `nonStriker`, `bowler`, `freeHit`, `target`, current-innings `playerStats`,
+`inningsHistory` (including each completed innings' player-stat snapshot) and `result`. Integer
+score and configuration values are validated as safe integers. Indexes: `matchId` unique, `status`.
 
 ### Ball
 
@@ -111,6 +112,22 @@ identifiers, a batting order and bowling-style metadata.
 `DEMO_MAX_OVERS` (default 5) are parsed in `config/env.js`; test mode always disables simulation.
 These settings and schemas do not implement a simulator, route or WebSocket.
 
+### Cricket rules engine
+
+`engines/cricket.engine.js` exports `applyDelivery(matchState, deliveryOutcome)`. It accepts a plain
+Match-shaped state and an outcome, and returns `{ event, state, transition }` without mutating the
+input. The event follows the Ball field contract and captures `scoreAfter` before an innings reset.
+Transition flags are `overCompleted`, `inningsCompleted`, `inningsChanged` and `matchCompleted`.
+`utils/cricket.utils.js` contains pure overs, run-rate, player-selection and run-credit helpers.
+
+The engine supports batting runs 0/1/2/3/4/6, six legal balls per over, wide/no-ball legality,
+penalty-excluded strike rotation, no consecutive overs by one bowler, free-hit state, and
+bowled/caught/LBW/stumped/hit-wicket dismissals. It handles two innings, configured over limits,
+successful chases, ties and failed chases. Run-outs, DLS, super overs and mixed-category extras are
+outside this deliberately limited rules subset. The engine is pure: it does not persist, schedule,
+or broadcast deliveries. `formatOvers` derives displayed overs from integer legal balls; run rate is
+`runs * 6 / legalBalls` and is zero before the first legal delivery.
+
 ### Prediction
 
 `user` (ref), `match` (ref), `cycle`, `innings`, `over`, `predictedBucket`, `actualBucket`
@@ -128,8 +145,8 @@ Indexes:
 (`pending | approved | flagged | blocked`), timestamps.
 Index: `{ match: 1, createdAt: 1, _id: 1 }` for chronological retrieval.
 
-Models intentionally contain no future business logic (no scoring hooks, no simulator, no
-moderation) — only the fields, validations and indexes those modules will need.
+Models have no scoring hooks or external side effects. Cricket scoring is isolated in the pure
+rules engine; simulation, persistence orchestration and moderation remain in their future modules.
 
 ## 4. Authentication & authorization
 
@@ -255,9 +272,12 @@ palette tokens are used; `line` is a derived border tint between `surface` and `
 - Suites: `health.test.js` (exact health payload, security headers, 404, malformed JSON),
   `auth.test.js` (signup/login/me, validation matrix, duplicate email, role-gated login, JWT
   failures including expiry, fan/admin middleware, password-hash exclusion),
-  `models.test.js` (unique email, Match team rules/defaults/validation, Ball unique sequence +
-  after-sequence query + indexes/outcome validation, Prediction unique window + buckets + defaults + indexes, ChatMessage length/trimming,
-  chronological order + index).
+  `models.test.js` (unique email, Match team rules/defaults/validation and innings scorecard
+  snapshots, Ball unique sequence + after-sequence query + indexes/outcome validation, Prediction
+  unique window + buckets + defaults + indexes, ChatMessage length/trimming + chronological index),
+  `live-match-foundation.test.js` (configuration, demo data and validators), and
+  `tests/unit/cricket.engine.test.js` (scoring, extras, statistics, rotation, wickets, innings/results,
+  invalid input and immutability).
 - Frontend verification: `npm run build`, plus manual/responsive browser checks at 360, 390, 768
   and 1440 px for auth screens, dashboard layout, sticky behaviour and all interactive feedback
   states.

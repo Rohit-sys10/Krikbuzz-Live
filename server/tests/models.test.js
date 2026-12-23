@@ -83,6 +83,7 @@ describe('Match model', () => {
     expect(match.cycle).toBe(1)
     expect(match.runs).toBe(0)
     expect(match.lastSeq).toBe(0)
+    expect(match.deliveryAttempts).toBe(0)
     expect(match.maxOvers).toBe(5)
     expect(match.freeHit).toBe(false)
     expect(match.teams[0].players[0].name).toBe('A. Rathore')
@@ -117,6 +118,23 @@ describe('Match model', () => {
         format: 'T100',
       }),
     ).rejects.toThrow(/format/)
+  })
+
+  it('stores per-innings player scorecards', async () => {
+    const match = await makeMatch()
+    match.inningsHistory.push({
+      innings: 1,
+      battingTeam: 'cts',
+      bowlingTeam: 'hls',
+      runs: 2,
+      wickets: 0,
+      legalBalls: 1,
+      playerStats: [{ playerId: 'p1', batting: { runs: 2, balls: 1 } }],
+    })
+    await match.save()
+
+    expect(match.inningsHistory[0].playerStats[0].batting.runs).toBe(2)
+    expect(match.inningsHistory[0].playerStats[0].bowling.legalBalls).toBe(0)
   })
 })
 

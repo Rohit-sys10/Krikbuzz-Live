@@ -4,11 +4,11 @@ A mobile-first real-time cricket match centre. This repository is the **foundati
 production-shaped MERN setup with real MongoDB-backed authentication and a responsive dashboard
 skeleton that every upcoming feature module can plug into.
 
-> **Foundation scope.** Real and working: Express API, MongoDB models, JWT auth, role checks,
-> admin provisioning script, fan/admin authentication UI, protected dashboard routing.
+> **Foundation scope.** Real and working: Express API, MongoDB models, pure cricket rules engine,
+> JWT auth, role checks, admin provisioning script, fan/admin authentication UI, protected dashboard routing.
 > Visual preview only (clearly labelled static demo data): live scoreboard, commentary, prediction
 > panel, leaderboard, fan chat, Ask the Match and admin controls. The match simulator, WebSocket
-> engine, prediction scoring, AI commentary, AI moderation and Q&A are **not** implemented yet.
+> transport, prediction scoring, AI commentary, AI moderation and Q&A are **not** implemented yet.
 
 ## Tech stack
 
@@ -43,13 +43,14 @@ Deferred on purpose: `ws`, Gemini/Groq, Redis Pub/Sub.
 ├── server/                      # Express API (ES modules)
 │   ├── config/                  # env validation (Zod), MongoDB connection
 │   ├── controllers/             # HTTP handlers (auth)
+│   ├── engines/                 # Pure cricket state transitions
 │   ├── middleware/              # authenticate/authorize, Zod body validation, error handling
 │   ├── models/                  # User, Match, Ball, Prediction, ChatMessage
 │   ├── routes/                  # /api router + auth routes
 │   ├── scripts/create-admin.js  # Backend-only administrator provisioning
 │   ├── services/                # Auth business logic
-│   ├── tests/                   # Vitest + Supertest suites
-│   ├── utils/                   # JWT, bcrypt, HttpError
+│   ├── tests/                   # Vitest + Supertest suites, including engine unit tests
+│   ├── utils/                   # JWT, bcrypt, HttpError, cricket calculations
 │   ├── validators/              # Zod request schemas
 │   ├── app.js                   # Express app factory (no listening)
 │   ├── server.js                # HTTP server, DB connection, graceful shutdown
@@ -223,7 +224,7 @@ All score numerals use `tabular-nums`.
 ## Testing and build checks
 
 ```bash
-cd server && npm test       # Vitest + Supertest, 47 tests
+cd server && npm test       # Vitest + Supertest, 70 tests
 cd client && npm run build  # Vite production build
 ```
 
@@ -233,7 +234,8 @@ exact health response, registration validation, duplicate/normalized email, pass
 hash exclusion, login success/failure, admin role-gated login, missing/invalid/expired JWTs,
 fan/admin middleware restrictions, and database uniqueness constraints/indexes for `User`, `Match`,
 `Ball`, `Prediction` and `ChatMessage`. The live-match foundation suite checks simulator
-configuration, fictional team integrity and match-id/since validators.
+configuration, fictional team integrity and match-id/since validators. Pure cricket engine tests
+cover scoring, extras, statistics, over/innings transitions, wickets, results and immutability.
 
 ## Demo data vs. real data
 
@@ -277,7 +279,7 @@ CSRF strategy; the `services/api.js` boundary is the single place to change.
 ## Suggested next module
 
 **Match Simulator + Live Ball Feed**: create the `demo` match document and the simulator loop that
-generates deliveries with monotonically increasing `sequence`, expose `GET /api/matches` and
+feeds validated outcomes through `applyDelivery`, expose `GET /api/matches` and
 `GET /api/matches/:id/balls?since=sequence`, then attach the WebSocket server to the exported HTTP
 server in `server.js`. Replace `demoMatch` reads in `Scoreboard`, `CurrentOver`, `CommentaryFeed`
 and `MatchStatusBar` with a store fed by those endpoints — the component contracts already accept

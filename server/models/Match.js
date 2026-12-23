@@ -102,6 +102,7 @@ const inningsHistorySchema = new mongoose.Schema(
       ...integerField({ min: 1, required: false, defaultValue: null, allowNull: true }),
       default: null,
     },
+    playerStats: { type: [playerStatsSchema], default: [] },
   },
   { _id: false },
 )
@@ -155,6 +156,8 @@ const matchSchema = new mongoose.Schema(
     runs: integerField({ defaultValue: 0 }),
     wickets: integerField({ defaultValue: 0, max: 10 }),
     legalBalls: integerField({ defaultValue: 0 }),
+    // Delivery attempts in the current over; reset after each completed over.
+    deliveryAttempts: integerField({ defaultValue: 0 }),
     lastSeq: integerField({ defaultValue: 0 }),
     maxOvers: integerField({ min: 1, defaultValue: 5 }),
     striker: { type: playerRefSchema, default: null },
