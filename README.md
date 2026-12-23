@@ -1,8 +1,8 @@
 # Krikbuzz Live
 
-A mobile-first real-time cricket match centre. The foundation and Module 2 live-match data,
-scoring, simulator, REST contracts and synchronized dashboard scoreboard are implemented on a
-production-shaped MERN stack.
+A mobile-first real-time cricket match centre. The foundation, Module 2 live-match data and
+Module 2.5 resource optimization, commentary history and dashboard refinements are implemented on
+a production-shaped MERN stack.
 
 > **Implemented:** Express API, MongoDB models, pure cricket rules engine, transactional match
 > service, single-instance automatic demo simulator, match discovery/replay/admin simulation REST
@@ -109,6 +109,7 @@ npm run dev                 # http://localhost:5173
 Open `http://localhost:5173` and create a fan account at `/signup` to use the protected live
 dashboard. `/dashboard` is the canonical match centre; `/matches/demo` redirects there.
 Administrators can sign in at `/admin/login` and use the dashboard's one-delivery control.
+In development, administrators can also pause or resume the automatic simulator.
 Vite proxies `/api` to `http://localhost:5000`, so no CORS setup is needed in development.
 
 ### 4. Create an administrator
@@ -138,9 +139,15 @@ of uploading a local `.env`: Railway receives backend variables (`PORT`, `NODE_E
 | `JWT_SECRET` | Backend-only signing secret (at least 32 characters); required in production. |
 | `JWT_EXPIRES_IN` | Token lifetime; defaults to `7d`. |
 | `CLIENT_URL` | Comma-separated allowed browser origins; defaults to `http://localhost:5173`. |
-| `SIMULATOR_ENABLED` | Enables automatic demo deliveries outside test mode; defaults to `true`. Admin-triggered delivery remains available when this is `false`. |
+| `SIMULATOR_ENABLED` | Enables automatic deliveries in development; defaults to `true`. Production/competition mode always enables the simulator; test mode always disables it. |
 | `SIMULATOR_INTERVAL_MS` | Automatic simulator target interval from 1–3000 ms; defaults to `2500`. |
+| `SIMULATOR_MANUAL_CONTROLS` | Development-only administrator pause/resume and one-delivery controls; defaults to `true`. |
+| `SIMULATOR_START_PAUSED` | Start the development simulator paused; defaults to `false`. A configured pause requires explicit administrator resume. |
+| `SIMULATOR_IDLE_PAUSE` | In development, pause after 30 seconds with no active dashboard viewers and resume only from an idle pause when a viewer returns; defaults to `true`. |
 | `DEMO_MAX_OVERS` | Legal-ball limit is six times this per-innings over count; defaults to `5`. |
+| `BALL_ARCHIVE_ENABLED` | Explicitly enables completed-cycle archival; defaults to `false` so existing records are never migrated automatically. |
+| `BALL_RETENTION_HOURS` | Minimum age for individual delivery retention before archival; defaults to `24` (range 1–720). |
+| `BALL_ARCHIVE_INTERVAL_MS` | Delay between bounded archival passes; defaults to `900000` (15 minutes). |
 | `VITE_API_BASE_URL` | Public browser API base URL; defaults to `/api` for the local Vite proxy. |
 | `API_PROXY_TARGET` | Optional Vite development proxy target; defaults to `http://localhost:5000`. |
 | `ADMIN_NAME`, `ADMIN_EMAIL`, `ADMIN_PASSWORD` | One-time inputs for `npm run create-admin`; supply through the command environment, not frontend variables. |
@@ -150,10 +157,24 @@ sessions reset whenever the backend restarts. Production refuses to start withou
 `MONGODB_URI` and `JWT_SECRET`. Vite only exposes names beginning with `VITE_`; keep all credentials
 and other backend settings server-side. Test mode forces automatic simulation off. The server
 connects to MongoDB, verifies transaction support, idempotently initializes the `demo` match, and
-then starts the automatic loop when enabled. Each tick waits for the previous operation and targets
-one delivery per configured interval. Admin-triggered deliveries use the same serialized simulator
-entry point and transactional match service. Graceful shutdown drains in-flight simulation before
-closing the database.
+then starts the automatic loop. Production is competition mode: the loop always runs, idle pause is
+disabled, and manual simulator controls return `403`. Development controls are configurable; viewer
+heartbeats expire after 30 seconds, idle pause never overrides a manual pause, and pause/resume does
+not modify match or sequence state. Each tick waits for the previous operation and targets one
+delivery per configured interval. Graceful shutdown drains in-flight simulation and archival work
+before closing the database.
+
+Archival is opt-in. When enabled, the server archives eligible deliveries from completed demo cycles
+only after the configured retention period. It stores at most 200 deliveries per gzip batch, caps
+compressed documents at 512 KiB, verifies SHA-256 and decompressed event content before deleting
+source documents, and performs archive insertion/deletion in one transaction. Records marked with
+`commentaryStatus: "pending"` stay in the live collection. Replay transparently merges live and
+archived records in sequence order. No TTL index or permanent history deletion is used.
+
+An isolated replica-set measurement over 31 existing Ball documents recorded 13,899 BSON bytes;
+gzip-compressed JSON was 985 bytes (7.09% of sampled BSON bytes). Archiving those 31 events used
+1,244 archive BSON bytes plus 4,096 index bytes, or 172.3 measured bytes/event in that test database.
+This is a sample result, not a guarantee of Atlas index allocation or production compression.
 
 ## API reference (implemented)
 
@@ -229,6 +250,32 @@ matching event after that sequence, ascending, with no server-side truncation:
 An empty replay is `{ "balls": [] }`; unknown matches return `404 MATCH_NOT_FOUND`, and invalid
 query values return `400 VALIDATION_ERROR`.
 
+### `GET /api/matches/:id/balls/history?before=<seq>&limit=<n>`
+
+Returns an older commentary page in ascending sequence order, with an exclusive `before` cursor and
+a bounded limit (default `60`, maximum `100`): `{ "balls": [...], "hasMore": true }`. It reads both
+live and archived history without changing the existing replay contract.
+
+### `POST /api/matches/:id/viewers`
+
+Public dashboard heartbeat body: `{ "viewerId": "<stable browser-tab id>" }`. In development this
+refreshes the idle-pause viewer lease. The response includes current simulator status. In production
+viewer tracking is a no-op.
+
+### Simulator status and controls
+
+`GET /api/matches/:id/simulator`, `POST /api/matches/:id/simulator/pause`, and
+`POST /api/matches/:id/simulator/resume` require an administrator. Pause/resume are development-only
+and return `403 SIMULATOR_CONTROLS_DISABLED` when disabled by configuration or in competition mode.
+Manual pause is never auto-resumed by viewer activity. The existing
+`POST /api/matches/:id/simulate` endpoint is also disabled in competition mode.
+
+### `GET /api/matches/:id/storage`
+
+Administrator-only on-demand logical storage report: uncompressed BSON data plus index bytes for
+the database, ball/archive collection stats, and gzip measurements over a bounded sample of existing
+Ball documents. It does not modify the sample records.
+
 ### `POST /api/matches/:id/simulate`
 
 Requires `Authorization: Bearer <token>` for a database-verified administrator. Unauthenticated
@@ -255,10 +302,12 @@ The dashboard retains its original layout and scroll-linked sections: `Live Matc
 Match tabs) and `Administrator Controls` (rendered only for administrators). The match panels use
 the live API; unfinished feature sections show disabled or empty states instead of sample activity.
 
-Desktop uses a ~65/35 split (match centre / interaction panel) with predictions and leaderboard
-beneath. Mobile stacks: sticky compact score bar → predictions → live match → scorecard → interaction
-→ commentary → leaderboard, with a fixed bottom navigation that never covers content
-(`padding-bottom` reserves its height).
+Desktop uses consistent 65/35 grid rows: live scoreboard with predictions, scorecard with
+leaderboard, then commentary with match interaction. Mobile stacks those same cards into one column;
+the fixed bottom navigation never covers content (`padding-bottom` reserves its height). The default
+commentary feed shows the current and preceding over, with older history fetched only when expanded.
+Commentary labels use one-based over/delivery identifiers, while scoreboard overs remain derived from
+legal-ball counts.
 
 ## Design system
 
@@ -281,7 +330,7 @@ All score numerals use `tabular-nums`.
 ## Testing and build checks
 
 ```bash
-cd server && npm test       # Vitest + Supertest, 98 tests
+cd server && npm test       # Vitest + Supertest, 115 tests
 cd client && npm run build  # Vite production build
 ```
 
@@ -295,17 +344,22 @@ fan/admin middleware restrictions, and database uniqueness constraints/indexes f
 configuration, fictional team integrity and match-id/since validators. Pure cricket engine tests
 cover scoring, extras, statistics, over/innings transitions, wickets, results and immutability.
 Match-service integration tests cover transactions, rollback, concurrency, restart recovery, cycle
-transitions and untruncated ordered replay; match API integration tests cover public projections,
-replay validation, authorization, delivery persistence and cycle continuity; simulator unit tests
-cover weights, lifecycle and serialization of manual/automatic deliveries. The client package has
-no lint or test script configured; its production build is the available automated check.
+transitions, archive integrity/retry and replay across archive boundaries; match API integration
+tests cover public projections, bounded history, authorization, viewer heartbeats, storage reporting,
+delivery persistence and cycle continuity. Simulator unit tests cover weights, idempotent
+pause/resume, idle behavior and manual-pause precedence. Dashboard presentation tests cover current /
+previous-over selection, grouping and one-based delivery notation. The client package has no lint or test script configured; its production build is the available
+automated check. Module 2.5 browser smoke checks were performed at 1440px desktop and 390px mobile
+for paired card alignment, mobile overflow, expandable commentary and simulator controls.
 
 ## Frontend match synchronization
 
 The app-level synchronizer fetches the match snapshot, then replays deliveries after the last
-applied sequence every 2.5 seconds using the existing Axios instance. A Zustand match store
+applied sequence every 2.5 seconds using the existing Axios instance. Dashboard viewers also send a
+stable heartbeat for development idle-pause handling. A Zustand match store
 deduplicates by `matchId + seq`, keeps snapshots monotonic across cycles, and retains only the latest
-60 deliveries for rendering; the backend retains full replay history. The dashboard scoreboard,
+60 deliveries for rendering; older commentary is fetched in bounded pages only when expanded. The
+backend retains replay continuity across live and compressed archive batches. The dashboard scoreboard,
 mobile bar, current over, scorecards, previous-innings summary and ball feed all read this same
 state. Failed requests retain the last snapshot with an explicit reconnecting/stale message and
 retry action; no static score fallback is used. `/matches/:matchId` redirects to the protected
@@ -325,7 +379,8 @@ CSRF strategy; the `services/api.js` boundary is the single place to change.
 
 - Additional simulator owners / distributed coordination (one simulator-owning backend instance only)
 - WebSocket endpoint `/ws?matchId=demo&since=sequence` (`type: "ball"` events with increasing `seq`)
-- Admin controls beyond simulating one delivery per request
+- Development-only administrator pause/resume controls and bounded opt-in ball archival are
+  implemented; distributed simulator ownership remains unsupported.
 - Prediction submission, server-side locking and scoring (10 / 3 / 0 points)
 - Leaderboard API and full-page table
 - Fan chat persistence, AI moderation and rate limiting
@@ -339,6 +394,8 @@ CSRF strategy; the `services/api.js` boundary is the single place to change.
 - `/dashboard` is the authenticated live match centre; `/matches/:matchId` redirects to it.
 - Polling is temporary until Module 3 WebSocket delivery. Only one simulator-owning backend is
   supported; deployment must not run multiple automatic simulator instances for the same database.
+- Archival is disabled by default and currently targets completed demo cycles; enable it explicitly
+  only after validating the deployment database and its transaction support.
 - No refresh-token rotation; when the JWT expires the fan signs in again.
 - Auth endpoints have validation but no rate limiting yet.
 - Prediction, leaderboard, chat and Ask the Match sections remain disabled/empty until their

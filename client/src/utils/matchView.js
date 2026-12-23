@@ -14,6 +14,57 @@ export function getBallOutcome(ball) {
   return String(ball.totalRuns)
 }
 
+export function formatBallNotation(ball) {
+  if (
+    !Number.isSafeInteger(ball?.over) ||
+    ball.over < 1 ||
+    !Number.isSafeInteger(ball?.deliveryInOver) ||
+    ball.deliveryInOver < 1
+  ) {
+    return '—'
+  }
+  return `${ball.over}.${ball.deliveryInOver}`
+}
+
+export function getCurrentAndPreviousOverBalls(match, balls) {
+  const currentOver = match.status === 'completed'
+    ? Math.max(1, Math.ceil(match.legalBalls / 6))
+    : Math.floor(match.legalBalls / 6) + 1
+  return balls.filter(
+    (ball) =>
+      ball.cycle === match.cycle &&
+      ball.innings === match.innings &&
+      (ball.over === currentOver || ball.over === currentOver - 1),
+  )
+}
+
+export function groupCommentaryBalls(balls) {
+  const groups = new Map()
+  for (const ball of balls) {
+    const key = `${ball.cycle}:${ball.innings}:${ball.over}`
+    if (!groups.has(key)) {
+      groups.set(key, {
+        key,
+        cycle: ball.cycle,
+        innings: ball.innings,
+        over: ball.over,
+        deliveries: [],
+      })
+    }
+    groups.get(key).deliveries.push(ball)
+  }
+  return [...groups.values()]
+    .map((group) => ({
+      ...group,
+      deliveries: group.deliveries.sort((left, right) => left.deliveryInOver - right.deliveryInOver),
+    }))
+    .sort((left, right) =>
+      right.cycle - left.cycle ||
+      right.innings - left.innings ||
+      right.over - left.over,
+    )
+}
+
 export function getBallDescription(ball) {
   const players = `${ball.bowler.name} to ${ball.batter.name}`
   if (ball.commentary) return ball.commentary

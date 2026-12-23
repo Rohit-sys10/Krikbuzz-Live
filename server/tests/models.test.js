@@ -136,6 +136,33 @@ describe('Match model', () => {
     expect(match.inningsHistory[0].playerStats[0].batting.runs).toBe(2)
     expect(match.inningsHistory[0].playerStats[0].bowling.legalBalls).toBe(0)
   })
+
+  it('bounds embedded innings history', async () => {
+    const match = await makeMatch()
+    match.inningsHistory = Array.from({ length: 5 }, (_, index) => ({
+      innings: (index % 4) + 1,
+      battingTeam: 'cts',
+      bowlingTeam: 'hls',
+      runs: 0,
+      wickets: 0,
+      legalBalls: 0,
+      playerStats: [],
+    }))
+
+    await expect(match.save()).rejects.toThrow(/four entries/)
+  })
+
+  it('bounds player-stat arrays embedded in match history', async () => {
+    const match = await makeMatch()
+    match.inningsHistory.push({
+      innings: 1,
+      battingTeam: 'cts',
+      bowlingTeam: 'hls',
+      playerStats: Array.from({ length: 45 }, () => ({ playerId: 'p1' })),
+    })
+
+    await expect(match.save()).rejects.toThrow(/44 entries/)
+  })
 })
 
 describe('Ball model', () => {
@@ -176,6 +203,14 @@ describe('Ball model', () => {
   it('rejects an invalid extra type', async () => {
     const match = await makeMatch()
     await expect(makeBall(match, { extraType: 'penalty' })).rejects.toThrow(/extraType/)
+  })
+
+  it('defaults commentary status to not-requested and validates pending work', async () => {
+    const match = await makeMatch()
+    const ball = await makeBall(match)
+    expect(ball.commentaryStatus).toBe('not-requested')
+    ball.commentaryStatus = 'pending'
+    await expect(ball.save()).resolves.toBeTruthy()
   })
 
   it('rejects unsupported delivery combinations and fractional values', async () => {

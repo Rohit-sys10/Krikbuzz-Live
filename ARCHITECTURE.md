@@ -1,8 +1,9 @@
 # Krikbuzz Live — Architecture
 
-This document describes the implemented foundation and Module 2 architecture: request flow,
-database models, authentication/authorization, transactional scoring, simulator lifecycle, REST
-contracts and the remaining WebSocket/future-feature integration boundaries.
+This document describes the implemented foundation, Module 2 and Module 2.5 architecture: request
+flow, database models, authentication/authorization, transactional scoring, simulator lifecycle,
+optional archival, dashboard behavior, REST contracts and the remaining WebSocket/future-feature
+integration boundaries.
 
 ## 1. System overview
 
@@ -84,8 +85,9 @@ returns `{ id, name, email, role }` — the only user shape ever sent to clients
 bowling style), `format`, `status` (`upcoming | live | completed`), `innings`, `battingTeam`,
 `bowlingTeam`, `runs`, `wickets`, `legalBalls`, current-over `deliveryAttempts`, `lastSeq`,
 `maxOvers`, `striker`, `nonStriker`, `bowler`, `freeHit`, `target`, current-innings `playerStats`,
-`inningsHistory` (including each completed innings' player-stat snapshot) and `result`. Integer
-score and configuration values are validated as safe integers. Indexes: `matchId` unique, `status`.
+`inningsHistory` (including each completed innings' player-stat snapshot, bounded to four entries)
+and `result`. Integer score and configuration values are validated as safe integers. Index: unique
+`matchId`; the unused standalone `status` index was removed after checking the current match queries.
 `deliveryAttempts` is the current over's attempt count and resets at over completion; it is separate
 from innings-wide `legalBalls`.
 
@@ -94,13 +96,25 @@ from innings-wide `legalBalls`.
 `matchId` (public match identifier), `seq`, `cycle`, `innings`, `over`, `deliveryInOver`,
 `batRuns`, `extras`, `extraType` (`wide | no-ball | bye | leg-bye`), `totalRuns`, `isWicket`,
 `dismissalType`, `isLegal`, `batter {id,name}`, `bowler {id,name}`,
-`scoreAfter { runs, wickets, legalBalls }`, nullable `commentary`, timestamps. Supported outcomes,
-extras arithmetic, legality and wicket/dismissal consistency are validated.
+`scoreAfter { runs, wickets, legalBalls }`, nullable `commentary`, `commentaryStatus`
+(`not-requested | pending | ready | failed`), timestamps. Supported outcomes, extras arithmetic,
+legality and wicket/dismissal consistency are validated. Archival leaves `pending` commentary
+records in the live collection.
 
 Indexes:
 - `{ matchId: 1, seq: 1 }` **unique** — one delivery per sequence; also serves
   `GET /api/matches/:id/balls?since=sequence` (`seq: { $gt: since }`).
 - `{ matchId: 1, cycle: 1, innings: 1, over: 1, seq: 1 }` — per-over delivery listings.
+
+### BallArchive
+
+Compressed batches store `matchId`, `firstSeq`, `lastSeq`, `eventCount`, gzipped JSON in
+`compressedData`, SHA-256 `checksum`, and `schemaVersion`. Each batch contains at most 200 events,
+with a 512 KiB compressed-document limit and 1 MiB decompression limit. The deterministic `_id`
+(`matchId` plus zero-padded `firstSeq`) uses MongoDB's mandatory `_id` index for uniqueness and
+sequence-range lookup, avoiding extra archive indexes. Replay detects the single possible range
+overlapping its cursor and reads later ranges by `_id`. Archival is disabled by default and has no
+TTL or permanent deletion path.
 
 ### Demo teams
 
@@ -109,10 +123,13 @@ identifiers, a batting order and bowling-style metadata.
 
 ### Match validators and configuration
 
-`validators/match.validator.js` validates normalized public match IDs and non-negative integer
-`since` query values. `SIMULATOR_ENABLED`, `SIMULATOR_INTERVAL_MS` (default 2500) and
-`DEMO_MAX_OVERS` (default 5) are parsed in `config/env.js`; test mode always disables automatic
-simulation. The match REST routes are described in section 5; WebSockets remain future work.
+`validators/match.validator.js` validates normalized public match IDs, `since`, bounded history
+cursors, and viewer IDs. `SIMULATOR_ENABLED`, `SIMULATOR_INTERVAL_MS` (default 2500),
+development-only `SIMULATOR_MANUAL_CONTROLS`, `SIMULATOR_START_PAUSED`, `SIMULATOR_IDLE_PAUSE`,
+`BALL_ARCHIVE_ENABLED` (default false), `BALL_RETENTION_HOURS` (default 24) and
+`BALL_ARCHIVE_INTERVAL_MS` are validated in `config/env.js`. Production/competition mode forces the
+simulator on and disables idle pause and manual controls; test mode disables automatic simulation.
+The match REST routes are described in section 5; WebSockets remain future work.
 
 ### Cricket rules engine
 
@@ -133,24 +150,38 @@ or broadcast deliveries. `formatOvers` derives displayed overs from integer lega
 ### Match service and automatic simulator
 
 `services/match.service.js` exports idempotent demo initialization, match listing/lookup, untruncated
-ordered ball replay, transactional `processDelivery`, completed-cycle restart and transaction
-capability verification. For each delivery, one MongoDB transaction reads Match and the highest
-committed Ball sequence, applies `applyDelivery`, inserts the Ball and compare-and-set updates Match
-using the previous `lastSeq`. The unique `{ matchId, seq }` index and bounded transient/duplicate
-conflict retries protect concurrent callers. An aborted transaction leaves neither write committed;
-ambiguous commit outcomes are checked against persisted event/state before returning.
+ordered ball replay, bounded older-history paging, transactional `processDelivery`, completed-cycle
+restart and transaction capability verification. For each delivery, one MongoDB transaction reads
+Match plus the highest sequence across live Ball and BallArchive records, applies `applyDelivery`,
+inserts the Ball and compare-and-set updates Match using the previous `lastSeq`. The unique
+`{ matchId, seq }` index and bounded transient/duplicate conflict retries protect concurrent callers.
+An aborted transaction leaves neither write committed; ambiguous commit outcomes are checked against
+persisted event/state before returning.
 
 `services/simulator.service.js` exports weighted `generateDeliveryOutcome`, an injectable
-`createSimulator` loop and `simulateOnce`. Automatic ticks and administrator-triggered deliveries
-share a per-process queue, load current state before generating outcomes, and persist through
-`processDelivery`. One automatic tick settles before the next is scheduled; the interval is capped
-at 3000 ms. On startup, `server.js` connects to MongoDB, verifies transaction capability,
-idempotently initializes/loads `demo`, then starts automatic ticks only when enabled. Graceful
-shutdown stops scheduling, drains queued/in-flight operations and closes the database. A completed
-cycle resets current innings state, increments `cycle`, preserves `lastSeq` and leaves historical
-Ball documents intact. The backend supports one simulator-owning instance; there is no distributed
-lease or worker coordination. Tests disable automatic scheduling; transaction integration uses an
-in-memory replica set.
+`createSimulator` loop, idempotent `pause`, `resume`, `status`, viewer lease registration and
+`simulateOnce`. Automatic ticks and administrator-triggered deliveries share a per-process queue,
+load current state before generating outcomes, and persist through `processDelivery`. Pause cancels
+scheduled work and lets in-flight transactions settle; resume never changes match state. Development
+idle pause is scheduled after 30 seconds without viewer heartbeats; a viewer resumes only an idle
+pause, never a manual/configured pause. In production, automatic simulation is forced on, idle pause
+and manual pause/resume/delivery controls are disabled. The interval default remains 2500 ms and its
+maximum is 3000 ms. Graceful shutdown drains in-flight simulation and archival work before closing
+the database. The backend supports one simulator-owning instance; there is no distributed lease.
+
+`services/ballArchive.service.js` is explicitly disabled unless `BALL_ARCHIVE_ENABLED=true`. It
+selects records older than `BALL_RETENTION_HOURS` only from completed demo cycles, excluding
+`commentaryStatus: "pending"`. Each bounded batch is compressed with native `zlib`, checksummed and
+decompressed/compared before archive insertion and original deletion commit in one transaction.
+Snapshot reads merge Ball and BallArchive pages to avoid gaps or duplicates during concurrent
+archival; every archive is checksum/schema/bounds validated before replay. `GET /balls?since=` keeps
+its original response shape. A restart is safe because archive creation and source deletion are
+atomic; source events and sequence counters are never permanently discarded.
+
+`GET /matches/:id/storage` is an on-demand administrator report using logical BSON and index sizes,
+plus a gzip benchmark over existing Ball documents. The benchmark reads a bounded sample and does not
+modify it. The standalone Match status index was removed from the model declaration because current
+queries do not filter by status; no index-drop migration is run automatically against existing data.
 
 ### Prediction
 
@@ -230,7 +261,12 @@ scoring logic or access models directly from route handlers.
 | --------------------------------------------------- | ----------------- |
 | `GET /api/matches`                                  | Implemented; returns `{ matches: [...] }` scoreboard projections, including teams with sanitized player display rosters, innings, score, overs, run rate, current players, cycle and `lastSeq`. |
 | `GET /api/matches/:id/balls?since=sequence`         | Implemented; validates a non-negative safe integer (`0` by default), returns exact `{ balls: [...] }` with `seq > since` ascending and untruncated; unknown match → `404`. |
-| `POST /api/matches/:id/simulate`                   | Implemented; Bearer auth + database role check; one generated delivery through the serialized simulator and transactional match service; `200` with event/scoreboard/transition. |
+| `GET /api/matches/:id/balls/history?before=&limit=` | Implemented; bounded older-history page `{ balls, hasMore }`; reads live and archived records in sequence order. |
+| `POST /api/matches/:id/viewers`                    | Implemented; public stable viewer heartbeat for development idle-pause tracking; production is a no-op. |
+| `GET /api/matches/:id/simulator`                   | Implemented; administrator-only simulator status. |
+| `POST /api/matches/:id/simulator/pause` / `resume` | Implemented; administrator-only development controls; disabled in production/competition mode. |
+| `GET /api/matches/:id/storage`                     | Implemented; administrator-only on-demand database/ball storage and bounded gzip report. |
+| `POST /api/matches/:id/simulate`                   | Implemented; Bearer auth + database role check; one generated delivery through the serialized simulator and transactional match service; disabled in production/competition mode. |
 | `POST /api/matches/:id/predictions`                 | Future; `authenticate`, unique prediction index enforces one per over; server-side lock and 10/3/0 points. |
 | `GET /api/matches/:id/leaderboard`                  | Future; aggregation on the `Prediction` index `{ match, cycle, points: -1 }`. |
 | `POST /api/matches/:id/chat`                        | Future; authenticated, 280-character limit, moderation and rate limiting. |
@@ -239,10 +275,11 @@ scoring logic or access models directly from route handlers.
 
 All successful response projections omit MongoDB `_id`/`__v` and unrelated database fields. Match
 snapshots include only the team/player fields needed to identify scorecard rows; no role or bowling
-metadata is exposed. `GET /api/matches/:id/balls` returns an empty list when nothing follows the cursor; history
-is retained across innings, process restarts and demo cycles. `Ball.seq` is strictly increasing
-across cycles, so the existing replay endpoint supplies the cursor-based synchronization primitive
-for Module 3. There is no current WebSocket implementation or one-second push guarantee.
+metadata is exposed. `GET /api/matches/:id/balls` returns an empty list when nothing follows the
+cursor; history remains replayable across innings, process restarts, cycles and opt-in archival.
+`Ball.seq` is strictly increasing across cycles, so the existing replay endpoint supplies the
+cursor-based synchronization primitive for Module 3. There is no current WebSocket implementation
+or one-second push guarantee.
 
 ## 6. Frontend architecture
 
@@ -275,13 +312,15 @@ App.jsx: restoreSession() once + one app-level useMatchSync()
   cannot create separate dashboard and match-page timers. It fetches a snapshot, loads a bounded
   initial history window, then requests incremental balls using `since=lastAppliedSeq`. Requests
   are sequential/self-scheduled at 2.5 seconds, aborted on teardown, and never overlap. A replay
-  response is applied before its cursor advances. If replay contains a sequence newer than its
-  snapshot, the synchronizer refreshes the snapshot.
+  response is applied before its cursor advances. Dashboard routes send a stable viewer heartbeat
+  for development idle-pause tracking. If replay contains a sequence newer than its snapshot, the
+  synchronizer refreshes the snapshot.
 - **Authoritative store** (`stores/matchStore.js`) owns active match ID, current snapshot, ordered
-  recent balls (maximum 60), last applied sequence, sync/loading/error state and retry. Events are
-  deduplicated by `matchId + seq`; snapshots older by `(cycle, lastSeq)` are rejected. Sequence
-  numbers remain monotonic across innings, cycles and page navigation. A stale snapshot remains
-  visible after request failure with an explicit reconnecting/error state; no fixture score is used.
+  recent balls (maximum 60), on-demand older pages, simulator status, last applied sequence and
+  sync/loading/error state. Events are deduplicated by `matchId + seq`; snapshots older by
+  `(cycle, lastSeq)` are rejected. Sequence numbers remain monotonic across innings, cycles and page
+  navigation. A stale snapshot remains visible after request failure with an explicit reconnecting
+  state; no fixture score is used.
 - **Match view adapter** (`utils/matchView.js`) maps the public API shape to existing dashboard
   presentation: current teams/players, scorecard rows, configured over length, chase values,
   previous innings and current-over deliveries. It does not own scoring transitions or mutate match
@@ -290,22 +329,26 @@ App.jsx: restoreSession() once + one app-level useMatchSync()
   `CommentaryFeed`, `MobileScoreBar`, `MatchStatusBar`) now all render the same API-backed state.
   The former separate `MatchPage`/`LiveScoreboard`/`BallFeed` implementation and static
   `demoMatch.js` fixture were removed. The dashboard retains its original layout and navigation.
-- **Admin controls** (`components/AdminControls.jsx`) call the existing simulation endpoint and
-  immediately apply the returned snapshot/event to the shared store. The cursor is left for replay
-  to fill any intervening automatic deliveries; backend auth/queue/transaction checks remain
+- **Commentary** (`components/CommentaryFeed.jsx`) defaults to persisted deliveries in the current
+  and immediately preceding over of the current innings/cycle, groups by persisted over identifiers,
+  and shows newest overs first while preserving delivery order within an over. One-based labels use
+  persisted `over.deliveryInOver`; the scoreboard continues to derive standard over notation and
+  run rates from legal-ball counts. Full commentary uses bounded older-history requests only when
+  expanded; deterministic text is retained and AI commentary remains unimplemented.
+- **Admin controls** (`components/AdminControls.jsx`) use the shared Axios client for simulator
+  status, development-only pause/resume and controlled delivery. Pause/resume status is reflected in
+  the authoritative match store; backend role checks and competition-mode restrictions are
   authoritative.
 - **DashboardPage** composes feature components and owns only interaction state (active tab,
   collapsed) and section navigation:
-  - Layout: CSS grid ≥1024px with explicit placements — status bar full width; left column
-    (65fr) = Scoreboard, PlayerStats/Scorecard, CommentaryFeed, PredictionCard; right column
-    (35fr) = sticky InteractionPanel spanning those rows, then MiniLeaderboard. `<1024px` becomes a
-    flex column reordered with utilities: sticky MobileScoreBar → MatchStatusBar → PredictionCard →
-    Scoreboard → PlayerStats → InteractionPanel → CommentaryFeed → MiniLeaderboard → AdminControls.
+  - Layout: a two-column CSS grid ≥1024px pairs Scoreboard with PredictionCard, PlayerStats with
+    the honest empty Leaderboard, and CommentaryFeed with Match Interaction. Cards stretch to align
+    row boundaries. `<1024px` uses one column with natural independent card heights and mobile
+    stacking: MobileScoreBar → MatchStatusBar → Scoreboard → PredictionCard → PlayerStats →
+    Leaderboard → CommentaryFeed → Match Interaction → AdminControls.
   - Navigation: buttons call `scrollToSection(id)` (respects `prefers-reduced-motion`); Fan Chat /
     Ask items open the interaction panel on the matching tab and expand it; MobileNavigation
     mirrors primary actions with a fixed bottom bar and `padding-bottom` reserved on `<main>`.
-  - The interaction panel is wrapped in a stretched grid item so the inner `sticky` element stays
-    constrained to its column and never overlaps the sections below.
 - **Unimplemented feature panels**: Predictions, leaderboard, Fan Chat and Ask the Match retain
   their dashboard sections but show disabled or empty states; they contain no fabricated sample
   rankings, messages, answers or prediction windows.
@@ -344,10 +387,11 @@ palette tokens are used; `line` is a derived border tint between `surface` and `
   validation, admin authorization, persistence/score consistency and cycle continuity),
   `unit/simulator.test.js` (weights, timer/lifecycle and manual/automatic serialization), and
   `tests/unit/cricket.engine.test.js` (scoring, extras, statistics, rotation, wickets, innings/results,
-  invalid input and immutability).
-- Frontend verification: `npm run build`, plus manual/responsive browser checks at 360, 390, 768
-  and 1440 px for auth screens, dashboard layout, sticky behaviour and all interactive feedback
-  states.
+  invalid input and immutability), plus `unit/dashboard.matchView.test.js` (over filtering, grouping
+  and presentation labels).
+- Frontend verification: `npm run build`, plus the Module 2.5 browser smoke at 1440px desktop and
+  390px mobile for paired card alignment, horizontal overflow, expandable commentary and simulator
+  controls. The client package has no configured lint or test script.
 
 ## 9. Deployment notes
 

@@ -24,6 +24,12 @@ function fakeTimers() {
       timer.callback()
       return timer
     },
+    fire(timer) {
+      if (!timer?.active) throw new Error('The requested fake timer is not active.')
+      timer.active = false
+      timer.callback()
+      return timer
+    },
     activeTimers() {
       return timers.filter((timer) => timer.active)
     },
@@ -252,6 +258,89 @@ describe('automatic simulator lifecycle', () => {
       ['cycle', 'demo'],
       ['delivery', 'demo', { batRuns: 0 }],
     ])
+    await simulator.stop()
+  })
+
+  it('pauses idempotently after viewer inactivity and resumes only for viewer activity', async () => {
+    const timers = fakeTimers()
+    let nowMs = 0
+    const simulator = createSimulator({
+      enabled: true,
+      idlePauseEnabled: true,
+      idleTimeoutMs: 30_000,
+      intervalMs: 2500,
+      now: () => nowMs,
+      setTimeoutFn: timers.setTimeoutFn,
+      clearTimeoutFn: timers.clearTimeoutFn,
+      loadMatch: async () => activeMatch,
+      deliver: vi.fn(),
+    })
+
+    expect(simulator.start()).toBe(true)
+    expect(simulator.start()).toBe(true)
+    expect(timers.activeTimers().filter((timer) => timer.delay === 0)).toHaveLength(1)
+    nowMs = 30_000
+    timers.fire(timers.activeTimers().find((timer) => timer.delay === 30_000))
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(simulator.status()).toMatchObject({ paused: true, pauseReason: 'idle' })
+    expect(timers.activeTimers()).toHaveLength(0)
+
+    simulator.registerViewer('viewer-id-123')
+    expect(simulator.status()).toMatchObject({ running: true, paused: false, activeViewers: 1 })
+    await simulator.pause()
+    const paused = simulator.status()
+    await simulator.pause()
+    expect(paused).toMatchObject({ paused: true, pauseReason: 'manual' })
+    expect(simulator.registerViewer('viewer-id-123').pauseReason).toBe('manual')
+    expect(simulator.status().running).toBe(false)
+    await simulator.stop()
+  })
+
+  it('honors configured start-paused state until an explicit resume', async () => {
+    const timers = fakeTimers()
+    const simulator = createSimulator({
+      enabled: true,
+      startPaused: true,
+      idlePauseEnabled: true,
+      setTimeoutFn: timers.setTimeoutFn,
+      clearTimeoutFn: timers.clearTimeoutFn,
+    })
+
+    simulator.start()
+    expect(simulator.status()).toMatchObject({ paused: true, pauseReason: 'configured' })
+    simulator.registerViewer('viewer-id-123')
+    expect(simulator.status().pauseReason).toBe('configured')
+    expect(timers.activeTimers()).toHaveLength(0)
+    expect(simulator.resume()).toMatchObject({ running: true, paused: false })
+    expect(timers.activeTimers()).toHaveLength(2)
+    await simulator.stop()
+  })
+
+  it('lets an in-flight delivery settle before pause returns and does not reschedule', async () => {
+    const timers = fakeTimers()
+    let resolveDelivery
+    const pendingDelivery = new Promise((resolve) => {
+      resolveDelivery = resolve
+    })
+    const simulator = createSimulator({
+      enabled: true,
+      idlePauseEnabled: false,
+      intervalMs: 2500,
+      setTimeoutFn: timers.setTimeoutFn,
+      clearTimeoutFn: timers.clearTimeoutFn,
+      loadMatch: async () => activeMatch,
+      deliver: () => pendingDelivery,
+    })
+
+    simulator.start()
+    timers.fireNext()
+    await new Promise((resolve) => setImmediate(resolve))
+    const pausing = simulator.pause()
+    expect(simulator.status().running).toBe(false)
+    resolveDelivery()
+    await pausing
+    expect(simulator.status()).toMatchObject({ paused: true, pauseReason: 'manual' })
+    expect(timers.activeTimers()).toHaveLength(0)
     await simulator.stop()
   })
 

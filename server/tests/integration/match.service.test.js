@@ -1,13 +1,20 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import mongoose from 'mongoose'
 import { Ball } from '../../models/Ball.js'
+import { BallArchive } from '../../models/BallArchive.js'
 import { Match } from '../../models/Match.js'
+import {
+  archiveEligibleBatch,
+  decodeBallArchive,
+  getBallStorageReport,
+} from '../../services/ballArchive.service.js'
 import {
   assertTransactionSupport,
   advanceDemoCycle,
   getMatchById,
   initializeDemoMatch,
   listBallsAfter,
+  listBallsBefore,
   listMatches,
   processDelivery,
 } from '../../services/match.service.js'
@@ -171,5 +178,95 @@ describe('transactional match service', () => {
       [7, 1],
       [8, 2],
     ])
+  })
+
+  it('archives old completed-cycle records transactionally and replays across archive boundaries', async () => {
+    await initializeDemoMatch({ maxOvers: 1 })
+    for (let delivery = 0; delivery < 6; delivery += 1) {
+      await processDelivery('demo', { batRuns: 0 })
+    }
+    await processDelivery('demo', { batRuns: 1 })
+    await advanceDemoCycle()
+    await Ball.collection.updateMany(
+      { matchId: 'demo' },
+      { $set: { createdAt: new Date(Date.now() - 48 * 60 * 60 * 1000) } },
+    )
+    await Ball.collection.updateOne(
+      { matchId: 'demo', seq: 4 },
+      { $set: { commentaryStatus: 'pending' } },
+    )
+
+    const report = await getBallStorageReport({ sampleSize: 20 })
+    expect(report.gzipBenchmark).toMatchObject({
+      records: 7,
+      sourceJsonBytes: expect.any(Number),
+      compressedBytes: expect.any(Number),
+      averageCompressedBytesPerEvent: expect.any(Number),
+    })
+
+    const [archived, replay] = await Promise.all([
+      archiveEligibleBatch(),
+      listBallsAfter('demo', 0),
+    ])
+    expect(archived).toBe(6)
+    expect(replay.map((ball) => ball.seq)).toEqual([1, 2, 3, 4, 5, 6, 7])
+    expect(await Ball.countDocuments({ matchId: 'demo' })).toBe(1)
+    expect(await BallArchive.countDocuments({ matchId: 'demo' })).toBe(1)
+    expect((await listBallsAfter('demo', 2)).map((ball) => ball.seq)).toEqual([3, 4, 5, 6, 7])
+
+    const archive = await BallArchive.findOne({ matchId: 'demo' }).lean()
+    expect(decodeBallArchive(archive).map((ball) => ball.seq)).toEqual([1, 2, 3, 5, 6, 7])
+    expect(() => decodeBallArchive({ ...archive, checksum: '0'.repeat(64) })).toThrow(/checksum/)
+
+    const older = await listBallsBefore('demo', 8, 3)
+    expect(older.balls.map((ball) => ball.seq)).toEqual([5, 6, 7])
+    expect(older.hasMore).toBe(true)
+
+    const next = await processDelivery('demo', { batRuns: 0 })
+    expect(next.event.seq).toBe(8)
+    expect((await getMatchById('demo')).lastSeq).toBe(8)
+    expect(await archiveEligibleBatch()).toBe(0)
+  })
+
+  it('keeps source records when archive insertion fails and succeeds on retry', async () => {
+    await initializeDemoMatch({ maxOvers: 1 })
+    for (let delivery = 0; delivery < 6; delivery += 1) {
+      await processDelivery('demo', { batRuns: 0 })
+    }
+    await processDelivery('demo', { batRuns: 1 })
+    await advanceDemoCycle()
+    await Ball.collection.updateMany(
+      { matchId: 'demo' },
+      { $set: { createdAt: new Date(Date.now() - 48 * 60 * 60 * 1000) } },
+    )
+    vi.spyOn(Ball, 'deleteMany').mockRejectedValueOnce(new Error('forced archive delete failure'))
+
+    await expect(archiveEligibleBatch()).rejects.toThrow('forced archive delete failure')
+    expect(await Ball.countDocuments({ matchId: 'demo' })).toBe(7)
+    expect(await BallArchive.countDocuments({ matchId: 'demo' })).toBe(0)
+
+    expect(await archiveEligibleBatch()).toBe(7)
+    expect(await Ball.countDocuments({ matchId: 'demo' })).toBe(0)
+    expect(await listBallsAfter('demo', 0)).toHaveLength(7)
+  })
+
+  it('makes concurrent archival passes idempotent', async () => {
+    await initializeDemoMatch({ maxOvers: 1 })
+    for (let delivery = 0; delivery < 6; delivery += 1) {
+      await processDelivery('demo', { batRuns: 0 })
+    }
+    await processDelivery('demo', { batRuns: 1 })
+    await advanceDemoCycle()
+    await Ball.collection.updateMany(
+      { matchId: 'demo' },
+      { $set: { createdAt: new Date(Date.now() - 48 * 60 * 60 * 1000) } },
+    )
+
+    const results = await Promise.all([archiveEligibleBatch(), archiveEligibleBatch()])
+
+    expect(results.reduce((total, count) => total + count, 0)).toBe(7)
+    expect(await BallArchive.countDocuments({ matchId: 'demo' })).toBe(1)
+    expect(await Ball.countDocuments({ matchId: 'demo' })).toBe(0)
+    expect(await listBallsAfter('demo', 0)).toHaveLength(7)
   })
 })

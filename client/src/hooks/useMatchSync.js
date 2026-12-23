@@ -1,13 +1,18 @@
 import { useEffect } from 'react'
-import { fetchBallsAfter, fetchMatches } from '../services/matchApi.js'
+import { useLocation } from 'react-router-dom'
+import { fetchBallsAfter, fetchMatches, registerMatchViewer } from '../services/matchApi.js'
 import { MAX_RECENT_BALLS, useMatchStore } from '../stores/matchStore.js'
 import { getApiErrorMessage } from '../utils/format.js'
 
 const POLL_INTERVAL_MS = 2500
+const VIEWER_ID = globalThis.crypto?.randomUUID?.() ??
+  `viewer-${Date.now()}-${Math.random().toString(36).slice(2)}`
 
 export function useMatchSync() {
   const activeMatchId = useMatchStore((state) => state.activeMatchId)
   const retryToken = useMatchStore((state) => state.retryToken)
+  const { pathname } = useLocation()
+  const tracksViewer = pathname === '/dashboard' || pathname.startsWith('/matches/')
 
   useEffect(() => {
     let active = true
@@ -25,6 +30,13 @@ export function useMatchSync() {
         const snapshot = matches.find((match) => match.matchId === activeMatchId)
         if (!snapshot) {
           throw new Error(`Match "${activeMatchId}" was not found.`)
+        }
+        if (tracksViewer) {
+          const simulatorStatus = await registerMatchViewer(activeMatchId, VIEWER_ID, {
+            signal: controller.signal,
+          })
+          if (!active) return
+          useMatchStore.getState().setSimulatorStatus(simulatorStatus)
         }
 
         const state = useMatchStore.getState()
@@ -75,7 +87,7 @@ export function useMatchSync() {
       clearTimeout(timer)
       controller?.abort()
     }
-  }, [activeMatchId, retryToken])
+  }, [activeMatchId, retryToken, tracksViewer])
 
   return null
 }

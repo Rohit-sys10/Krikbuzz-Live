@@ -6,6 +6,9 @@ export const useMatchStore = create((set) => ({
   activeMatchId: 'demo',
   currentMatch: null,
   recentBalls: [],
+  historyBalls: [],
+  historyHasMore: null,
+  simulatorStatus: null,
   lastAppliedSeq: 0,
   syncStatus: 'loading',
   isSyncing: false,
@@ -21,6 +24,9 @@ export const useMatchStore = create((set) => ({
         activeMatchId: normalizedMatchId,
         currentMatch: null,
         recentBalls: [],
+        historyBalls: [],
+        historyHasMore: null,
+        simulatorStatus: null,
         lastAppliedSeq: 0,
         syncStatus: 'loading',
         isSyncing: false,
@@ -62,6 +68,43 @@ export const useMatchStore = create((set) => ({
         recentBalls.every((ball, index) => ball === state.recentBalls[index])
         ? state
         : { recentBalls }
+    })
+  },
+
+  prependHistoryBalls(incoming, hasMore) {
+    set((state) => {
+      const bySequence = new Map(
+        [...state.historyBalls, ...state.recentBalls].map((ball) => [
+          `${ball.matchId}:${ball.seq}`,
+          ball,
+        ]),
+      )
+      for (const ball of incoming) {
+        if (ball.matchId === state.activeMatchId) {
+          bySequence.set(`${ball.matchId}:${ball.seq}`, ball)
+        }
+      }
+      const historyBalls = [...bySequence.values()]
+        .filter((ball) => ball.seq < (state.recentBalls[0]?.seq ?? Number.MAX_SAFE_INTEGER))
+        .sort((left, right) => left.seq - right.seq)
+      return { historyBalls, historyHasMore: hasMore }
+    })
+  },
+
+  setSimulatorStatus(simulatorStatus) {
+    set((state) => {
+      const current = state.simulatorStatus
+      if (
+        current &&
+        current.running === simulatorStatus.running &&
+        current.paused === simulatorStatus.paused &&
+        current.pauseReason === simulatorStatus.pauseReason &&
+        current.activeViewers === simulatorStatus.activeViewers &&
+        current.manualControlsEnabled === simulatorStatus.manualControlsEnabled
+      ) {
+        return state
+      }
+      return { simulatorStatus }
     })
   },
 

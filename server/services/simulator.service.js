@@ -83,6 +83,9 @@ export function generateDeliveryOutcome(matchState, randomSource = Math.random) 
 export function createSimulator({
   enabled = env.simulatorEnabled,
   intervalMs = env.simulatorIntervalMs,
+  startPaused = env.simulatorStartPaused,
+  idlePauseEnabled = env.simulatorIdlePauseEnabled,
+  idleTimeoutMs = 30_000,
   randomSource = Math.random,
   initializeMatch = initializeDemoMatch,
   loadMatch = getMatchById,
@@ -101,9 +104,14 @@ export function createSimulator({
   }
 
   let running = false
+  let started = false
   let stopping = false
   let timer = null
+  let idleTimer = null
   let inFlight = null
+  let pauseReason = startPaused ? 'configured' : null
+  const viewers = new Map()
+  let startedAt = null
   let deliveryQueue = Promise.resolve()
   const activeOperations = new Set()
 
@@ -113,6 +121,47 @@ export function createSimulator({
       timer = null
       void tick()
     }, delay)
+  }
+
+  function clearTimer() {
+    if (timer !== null) {
+      clearTimeoutFn(timer)
+      timer = null
+    }
+  }
+
+  function clearIdleTimer() {
+    if (idleTimer !== null) {
+      clearTimeoutFn(idleTimer)
+      idleTimer = null
+    }
+  }
+
+  function pruneViewers() {
+    const expiresBefore = now() - idleTimeoutMs
+    for (const [viewerId, seenAt] of viewers) {
+      if (seenAt <= expiresBefore) viewers.delete(viewerId)
+    }
+  }
+
+  function scheduleIdleCheck() {
+    clearIdleTimer()
+    if (!idlePauseEnabled || !started || !running || stopping) return
+    if (!idlePauseEnabled) return status()
+    pruneViewers()
+    const latestViewerAt = viewers.size
+      ? Math.max(...viewers.values())
+      : startedAt
+    const remaining = latestViewerAt + idleTimeoutMs - now()
+    idleTimer = setTimeoutFn(() => {
+      idleTimer = null
+      pruneViewers()
+      if (viewers.size === 0 && running && idlePauseEnabled) {
+        void pause('idle')
+      } else {
+        scheduleIdleCheck()
+      }
+    }, Math.max(0, remaining))
   }
 
   function simulateOnce(matchId = 'demo') {
@@ -177,28 +226,98 @@ export function createSimulator({
 
   function start() {
     if (!enabled || stopping) return false
-    if (running) return true
-    running = true
-    schedule(0)
+    if (started) return true
+    started = true
+    startedAt = now()
+    if (pauseReason === null) {
+      running = true
+      schedule(0)
+      scheduleIdleCheck()
+    }
     return true
+  }
+
+  async function pause(reason = 'manual') {
+    if (reason !== 'manual' && reason !== 'idle' && reason !== 'configured') {
+      throw new TypeError('Simulator pause reason is invalid.')
+    }
+    if (pauseReason === reason && !running) return status()
+    running = false
+    pauseReason = reason
+    clearTimer()
+    clearIdleTimer()
+    await Promise.allSettled([...activeOperations])
+    if (inFlight !== null) await inFlight
+    return status()
+  }
+
+  function resume() {
+    if (stopping) return status()
+    if (!enabled) {
+      pauseReason = null
+      return status()
+    }
+    if (!started) {
+      started = true
+      startedAt = now()
+    }
+    if (!running) {
+      running = true
+      pauseReason = null
+      schedule(0)
+      scheduleIdleCheck()
+    }
+    return status()
+  }
+
+  function registerViewer(viewerId) {
+    if (typeof viewerId !== 'string' || viewerId.length < 1 || viewerId.length > 80) {
+      throw new TypeError('viewerId must be a non-empty string of at most 80 characters.')
+    }
+    pruneViewers()
+    if (!viewers.has(viewerId) && viewers.size >= 2000) {
+      const error = new Error('The active viewer limit has been reached.')
+      error.code = 'VIEWER_LIMIT_REACHED'
+      throw error
+    }
+    viewers.set(viewerId, now())
+    if (pauseReason === 'idle') resume()
+    else scheduleIdleCheck()
+    return status()
+  }
+
+  function status() {
+    pruneViewers()
+    return {
+      enabled,
+      running,
+      paused: pauseReason !== null,
+      pauseReason,
+      activeViewers: viewers.size,
+      idlePauseEnabled,
+      manualControlsEnabled: env.simulatorManualControlsEnabled,
+    }
   }
 
   async function stop() {
     running = false
     stopping = true
-    if (timer !== null) {
-      clearTimeoutFn(timer)
-      timer = null
-    }
+    clearTimer()
+    clearIdleTimer()
     await Promise.allSettled([...activeOperations])
     const task = inFlight
     if (task !== null) await task
     stopping = false
+    started = false
   }
 
   return {
     start,
     stop,
+    pause,
+    resume,
+    registerViewer,
+    status,
     simulateOnce,
     get isRunning() {
       return running

@@ -49,7 +49,14 @@ const teamSchema = new mongoose.Schema(
     id: { type: String, required: true, trim: true },
     name: { type: String, required: true, trim: true },
     shortName: { type: String, required: true, trim: true, maxlength: 4 },
-    players: { type: [playerSchema], default: [] },
+    players: {
+      type: [playerSchema],
+      default: [],
+      validate: {
+        validator: (players) => players.length <= 22,
+        message: 'A team roster cannot contain more than 22 players.',
+      },
+    },
   },
   { _id: false },
 )
@@ -102,7 +109,14 @@ const inningsHistorySchema = new mongoose.Schema(
       ...integerField({ min: 1, required: false, defaultValue: null, allowNull: true }),
       default: null,
     },
-    playerStats: { type: [playerStatsSchema], default: [] },
+    playerStats: {
+      type: [playerStatsSchema],
+      default: [],
+      validate: {
+        validator: (stats) => stats.length <= 44,
+        message: 'Player statistics cannot contain more than 44 entries.',
+      },
+    },
   },
   { _id: false },
 )
@@ -168,13 +182,25 @@ const matchSchema = new mongoose.Schema(
       ...integerField({ min: 1, required: false, defaultValue: null, allowNull: true }),
       default: null,
     },
-    playerStats: { type: [playerStatsSchema], default: [] },
-    inningsHistory: { type: [inningsHistorySchema], default: [] },
+    playerStats: {
+      type: [playerStatsSchema],
+      default: [],
+      validate: {
+        validator: (stats) => stats.length <= 44,
+        message: 'Player statistics cannot contain more than 44 entries.',
+      },
+    },
+    inningsHistory: {
+      type: [inningsHistorySchema],
+      default: [],
+      validate: {
+        validator: (history) => history.length <= 4,
+        message: 'Match innings history cannot contain more than four entries.',
+      },
+    },
     result: { type: resultSchema, default: null },
   },
   { timestamps: true },
 )
-
-matchSchema.index({ status: 1 })
 
 export const Match = mongoose.model('Match', matchSchema)

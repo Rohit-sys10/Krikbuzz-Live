@@ -48,34 +48,31 @@ export function DashboardPage() {
     >
       <h1 className="sr-only">Krikbuzz Live match centre.</h1>
 
-      <div className="flex flex-col gap-4 lg:grid lg:grid-cols-[minmax(0,65fr)_minmax(0,35fr)] lg:items-start lg:gap-5">
+      <div className="grid min-w-0 grid-cols-1 items-stretch gap-4 lg:grid-cols-[minmax(0,65fr)_minmax(0,35fr)] lg:gap-5">
         <MatchStatusBar className="order-1 lg:order-none lg:col-span-2 lg:row-start-1" />
 
         {match ? (
           <>
-            <PredictionCard className="order-2 lg:order-none lg:col-start-1 lg:row-start-5" />
+            <Scoreboard className="order-2 min-w-0 lg:order-none lg:col-start-1 lg:row-start-2" />
 
-            <Scoreboard className="order-3 lg:order-none lg:col-start-1 lg:row-start-2" />
+            <PredictionCard className="order-3 min-w-0 lg:order-none lg:col-start-2 lg:row-start-2" />
 
-            <PlayerStats className="order-4 lg:order-none lg:col-start-1 lg:row-start-3" />
+            <PlayerStats className="order-4 min-w-0 lg:order-none lg:col-start-1 lg:row-start-3" />
 
-            {/* Wrapper stretches across rows 2-4 so the sticky panel inside stays
-            constrained to its column and never overlaps the next section. */}
-            <div className="order-5 lg:order-none lg:col-start-2 lg:row-span-3 lg:row-start-2 lg:self-stretch">
-              <InteractionPanel
-                activeTab={interaction.tab}
-                onTabChange={handleTabChange}
-                collapsed={interaction.collapsed}
-                onToggleCollapsed={handleToggleCollapsed}
-              />
-            </div>
+            <MiniLeaderboard className="order-5 min-w-0 lg:order-none lg:col-start-2 lg:row-start-3" />
 
-            <CommentaryFeed className="order-6 lg:order-none lg:col-start-1 lg:row-start-4" />
+            <CommentaryFeed className="order-6 min-w-0 lg:order-none lg:col-start-1 lg:row-start-4" />
 
-            <MiniLeaderboard className="order-7 lg:order-none lg:col-start-2 lg:row-start-5" />
+            <InteractionPanel
+              className="order-7 min-w-0 lg:order-none lg:col-start-2 lg:row-start-4"
+              activeTab={interaction.tab}
+              onTabChange={handleTabChange}
+              collapsed={interaction.collapsed}
+              onToggleCollapsed={handleToggleCollapsed}
+            />
 
             {user?.role === 'admin' && (
-              <AdminControls className="order-8 lg:order-none lg:col-span-2 lg:row-start-6" user={user} />
+              <AdminControls className="order-8 min-w-0 lg:order-none lg:col-span-2 lg:row-start-5" user={user} />
             )}
           </>
         ) : (

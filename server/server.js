@@ -4,6 +4,7 @@ import { env } from './config/env.js'
 import { connectDatabase } from './config/db.js'
 import { assertTransactionSupport, initializeDemoMatch } from './services/match.service.js'
 import { simulator } from './services/simulator.service.js'
+import { startBallArchiveService } from './services/ballArchive.service.js'
 
 const app = createApp()
 
@@ -13,13 +14,21 @@ export const server = http.createServer(app)
 
 let database = null
 let closing = false
+let archiveService = null
 
 async function start() {
   database = await connectDatabase()
   await assertTransactionSupport()
   await initializeDemoMatch()
+  archiveService = startBallArchiveService()
   if (simulator.start()) {
-    console.log(`[simulator] Automatic demo delivery loop enabled (${env.simulatorIntervalMs} ms interval).`)
+    const state = simulator.status()
+    console.log(
+      `[simulator] Demo delivery loop ${state.paused ? `paused (${state.pauseReason})` : 'enabled'} (${env.simulatorIntervalMs} ms interval).`,
+    )
+  }
+  if (env.ballArchiveEnabled) {
+    console.log(`[archive] Completed-cycle ball archival enabled (${env.ballRetentionHours} hour retention).`)
   }
 
   server.listen(env.port, () => {
@@ -45,6 +54,7 @@ async function shutdown(signal) {
   })
 
   await simulator.stop()
+  await archiveService?.stop()
 
   if (database) {
     await database.close()

@@ -21,7 +21,7 @@ export function InteractionPanel({
       id="interaction"
       title="Match Interaction"
       icon={MessagesSquare}
-      className={cn('lg:sticky lg:top-20', className)}
+      className={className}
       bodyClassName={cn('p-0', collapsed && 'hidden')}
       action={
         <button

@@ -60,6 +60,12 @@ const ballSchema = new mongoose.Schema(
     bowler: { type: playerRefSchema, required: true },
     scoreAfter: { type: scoreAfterSchema, required: true },
     commentary: { type: String, default: null, trim: true, maxlength: 1000 },
+    commentaryStatus: {
+      type: String,
+      enum: ['not-requested', 'pending', 'ready', 'failed'],
+      default: 'not-requested',
+      required: true,
+    },
   },
   { timestamps: true },
 )

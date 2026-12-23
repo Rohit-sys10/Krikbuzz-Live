@@ -118,6 +118,81 @@ describe('GET /api/matches/:id/balls', () => {
   })
 })
 
+describe('GET /api/matches/:id/balls/history', () => {
+  it('returns a bounded older page in sequence order', async () => {
+    for (let delivery = 0; delivery < 5; delivery += 1) {
+      await processDelivery('demo', { batRuns: delivery % 2 })
+    }
+
+    const response = await request(app).get('/api/matches/demo/balls/history?before=5&limit=2')
+
+    expect(response.status).toBe(200)
+    expect(response.body.balls.map((ball) => ball.seq)).toEqual([3, 4])
+    expect(response.body.hasMore).toBe(true)
+  })
+
+  it('rejects invalid pagination values', async () => {
+    const response = await request(app).get('/api/matches/demo/balls/history?before=0&limit=101')
+    expect(response.status).toBe(400)
+    expect(response.body.error.code).toBe('VALIDATION_ERROR')
+  })
+})
+
+describe('simulator controls and viewer tracking', () => {
+  it('protects simulator status and pause/resume controls with administrator authorization', async () => {
+    const anonymousStatus = await request(app).get('/api/matches/demo/simulator')
+    const fanStatus = await request(app)
+      .get('/api/matches/demo/simulator')
+      .set('Authorization', `Bearer ${fanToken}`)
+    const fanPause = await request(app)
+      .post('/api/matches/demo/simulator/pause')
+      .set('Authorization', `Bearer ${fanToken}`)
+
+    expect(anonymousStatus.status).toBe(401)
+    expect(fanStatus.status).toBe(403)
+    expect(fanPause.status).toBe(403)
+
+    const paused = await request(app)
+      .post('/api/matches/demo/simulator/pause')
+      .set('Authorization', `Bearer ${adminToken}`)
+    const resumed = await request(app)
+      .post('/api/matches/demo/simulator/resume')
+      .set('Authorization', `Bearer ${adminToken}`)
+
+    expect(paused.status).toBe(200)
+    expect(paused.body.simulator).toMatchObject({ paused: true, pauseReason: 'manual' })
+    expect(resumed.status).toBe(200)
+    expect(resumed.body.simulator.paused).toBe(false)
+    expect((await Match.findOne({ matchId: 'demo' }).lean()).lastSeq).toBe(0)
+  })
+
+  it('accepts a public viewer heartbeat without changing match state', async () => {
+    const response = await request(app)
+      .post('/api/matches/demo/viewers')
+      .send({ viewerId: 'browser-viewer-123' })
+
+    expect(response.status).toBe(200)
+    expect(response.body.simulator).toHaveProperty('activeViewers')
+    expect((await Match.findOne({ matchId: 'demo' }).lean()).lastSeq).toBe(0)
+  })
+
+  it('limits storage reporting to administrators', async () => {
+    const anonymous = await request(app).get('/api/matches/demo/storage')
+    const fan = await request(app)
+      .get('/api/matches/demo/storage')
+      .set('Authorization', `Bearer ${fanToken}`)
+    const admin = await request(app)
+      .get('/api/matches/demo/storage')
+      .set('Authorization', `Bearer ${adminToken}`)
+
+    expect(anonymous.status).toBe(401)
+    expect(fan.status).toBe(403)
+    expect(admin.status).toBe(200)
+    expect(admin.body.storage).toHaveProperty('gzipBenchmark')
+    expect(admin.body.storage.database).toHaveProperty('atlasQuotaEstimateBytes')
+  })
+})
+
 describe('POST /api/matches/:id/simulate', () => {
   it('requires authentication and administrator authorization', async () => {
     const anonymous = await request(app).post('/api/matches/demo/simulate')

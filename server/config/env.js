@@ -27,6 +27,12 @@ export const envSchema = z
     CLIENT_URL: z.string().trim().min(1).default('http://localhost:5173'),
     SIMULATOR_ENABLED: z.enum(['true', 'false']).default('true').transform((value) => value === 'true'),
     SIMULATOR_INTERVAL_MS: z.coerce.number().int().min(1).max(3000).default(2500),
+    SIMULATOR_MANUAL_CONTROLS: z.enum(['true', 'false']).default('true').transform((value) => value === 'true'),
+    SIMULATOR_START_PAUSED: z.enum(['true', 'false']).default('false').transform((value) => value === 'true'),
+    SIMULATOR_IDLE_PAUSE: z.enum(['true', 'false']).default('true').transform((value) => value === 'true'),
+    BALL_ARCHIVE_ENABLED: z.enum(['true', 'false']).default('false').transform((value) => value === 'true'),
+    BALL_RETENTION_HOURS: z.coerce.number().int().min(1).max(720).default(24),
+    BALL_ARCHIVE_INTERVAL_MS: z.coerce.number().int().min(60000).max(86400000).default(900000),
     DEMO_MAX_OVERS: z.coerce.number().int().min(1).max(100).default(5),
   })
   .superRefine((value, ctx) => {
@@ -69,18 +75,34 @@ if (!jwtSecret) {
   }
 }
 
-export const env = Object.freeze({
-  nodeEnv: data.NODE_ENV,
-  isProduction: data.NODE_ENV === 'production',
-  isTest: data.NODE_ENV === 'test',
-  port: data.PORT,
-  mongodbUri: data.MONGODB_URI,
-  jwtSecret,
-  jwtExpiresIn: data.JWT_EXPIRES_IN,
-  clientUrls: data.CLIENT_URL.split(',')
-    .map((origin) => origin.trim().replace(/\/+$/, ''))
-    .filter(Boolean),
-  simulatorEnabled: data.NODE_ENV !== 'test' && data.SIMULATOR_ENABLED,
-  simulatorIntervalMs: data.SIMULATOR_INTERVAL_MS,
-  demoMaxOvers: data.DEMO_MAX_OVERS,
-})
+export function createRuntimeConfig(data, jwtSecret) {
+  return Object.freeze({
+    nodeEnv: data.NODE_ENV,
+    isProduction: data.NODE_ENV === 'production',
+    competitionMode: data.NODE_ENV === 'production',
+    isTest: data.NODE_ENV === 'test',
+    port: data.PORT,
+    mongodbUri: data.MONGODB_URI,
+    jwtSecret,
+    jwtExpiresIn: data.JWT_EXPIRES_IN,
+    clientUrls: data.CLIENT_URL.split(',')
+      .map((origin) => origin.trim().replace(/\/+$/, ''))
+      .filter(Boolean),
+    simulatorEnabled:
+      data.NODE_ENV !== 'test' && (data.NODE_ENV === 'production' || data.SIMULATOR_ENABLED),
+    simulatorIntervalMs: data.SIMULATOR_INTERVAL_MS,
+    simulatorStartPaused: data.NODE_ENV === 'development' && data.SIMULATOR_START_PAUSED,
+    simulatorIdlePauseEnabled: data.NODE_ENV === 'development' && data.SIMULATOR_IDLE_PAUSE,
+    simulatorManualControlsEnabled:
+      data.NODE_ENV === 'development' && data.SIMULATOR_MANUAL_CONTROLS,
+    simulatorControlRequestsEnabled:
+      data.NODE_ENV === 'test' ||
+      (data.NODE_ENV === 'development' && data.SIMULATOR_MANUAL_CONTROLS),
+    ballArchiveEnabled: data.NODE_ENV !== 'test' && data.BALL_ARCHIVE_ENABLED,
+    ballRetentionHours: data.BALL_RETENTION_HOURS,
+    ballArchiveIntervalMs: data.BALL_ARCHIVE_INTERVAL_MS,
+    demoMaxOvers: data.DEMO_MAX_OVERS,
+  })
+}
+
+export const env = createRuntimeConfig(data, jwtSecret)

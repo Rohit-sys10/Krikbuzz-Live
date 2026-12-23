@@ -1,4 +1,6 @@
-import { getMatchById, listBallsAfter, listMatches } from '../services/match.service.js'
+import { env } from '../config/env.js'
+import { getBallStorageReport } from '../services/ballArchive.service.js'
+import { getMatchById, listBallsAfter, listBallsBefore, listMatches } from '../services/match.service.js'
 import { simulator } from '../services/simulator.service.js'
 import { calculateRunRate, formatOvers } from '../utils/cricket.utils.js'
 import { HttpError } from '../utils/HttpError.js'
@@ -90,6 +92,16 @@ function publicBall(ball) {
   }
 }
 
+export function assertManualSimulatorControlsAllowed(configuration = env) {
+  if (!configuration.simulatorControlRequestsEnabled) {
+    throw new HttpError(
+      403,
+      'SIMULATOR_CONTROLS_DISABLED',
+      'Manual simulator controls are disabled by server configuration.',
+    )
+  }
+}
+
 export async function getMatches(_req, res) {
   const matches = await listMatches()
   res.json({ matches: matches.map(publicMatch) })
@@ -105,7 +117,70 @@ export async function getMatchBalls(req, res) {
   res.json({ balls: balls.map(publicBall) })
 }
 
+export async function getMatchBallHistory(req, res) {
+  const match = await getMatchById(req.params.id)
+  if (!match) {
+    throw new HttpError(404, 'MATCH_NOT_FOUND', 'The requested match was not found.')
+  }
+  const result = await listBallsBefore(
+    match.matchId,
+    req.validatedQuery.before,
+    req.validatedQuery.limit,
+  )
+  res.json({ balls: result.balls.map(publicBall), hasMore: result.hasMore })
+}
+
+export async function registerMatchViewer(req, res) {
+  const match = await getMatchById(req.params.id)
+  if (!match) {
+    throw new HttpError(404, 'MATCH_NOT_FOUND', 'The requested match was not found.')
+  }
+  try {
+    res.json({ simulator: simulator.registerViewer(req.body.viewerId) })
+  } catch (error) {
+    if (error?.code === 'VIEWER_LIMIT_REACHED') {
+      throw new HttpError(503, 'VIEWER_LIMIT_REACHED', 'The match viewer limit has been reached.')
+    }
+    throw error
+  }
+}
+
+export async function getSimulatorStatus(req, res) {
+  const match = await getMatchById(req.params.id)
+  if (!match) {
+    throw new HttpError(404, 'MATCH_NOT_FOUND', 'The requested match was not found.')
+  }
+  res.json({ simulator: simulator.status() })
+}
+
+export async function pauseSimulator(req, res) {
+  assertManualSimulatorControlsAllowed()
+  const match = await getMatchById(req.params.id)
+  if (!match) {
+    throw new HttpError(404, 'MATCH_NOT_FOUND', 'The requested match was not found.')
+  }
+  res.json({ simulator: await simulator.pause('manual') })
+}
+
+export async function resumeSimulator(req, res) {
+  assertManualSimulatorControlsAllowed()
+  const match = await getMatchById(req.params.id)
+  if (!match) {
+    throw new HttpError(404, 'MATCH_NOT_FOUND', 'The requested match was not found.')
+  }
+  res.json({ simulator: simulator.resume() })
+}
+
+export async function getStorageReport(req, res) {
+  const match = await getMatchById(req.params.id)
+  if (!match) {
+    throw new HttpError(404, 'MATCH_NOT_FOUND', 'The requested match was not found.')
+  }
+  res.json({ storage: await getBallStorageReport() })
+}
+
 export async function simulateMatch(req, res) {
+  assertManualSimulatorControlsAllowed()
   const match = await getMatchById(req.params.id)
   if (!match) {
     throw new HttpError(404, 'MATCH_NOT_FOUND', 'The requested match was not found.')

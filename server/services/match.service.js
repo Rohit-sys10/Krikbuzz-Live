@@ -1,7 +1,9 @@
 import mongoose from 'mongoose'
 import { env } from '../config/env.js'
 import { Ball } from '../models/Ball.js'
+import { BallArchive } from '../models/BallArchive.js'
 import { Match } from '../models/Match.js'
+import { readArchivedAndLiveBallsAfter, readBallsBefore } from './ballArchive.service.js'
 import { applyDelivery } from '../engines/cricket.engine.js'
 import {
   calculateRunRate,
@@ -261,12 +263,17 @@ export async function listBallsAfter(matchId, since = 0) {
     throw new TypeError('since must be a non-negative safe integer.')
   }
 
-  return Ball.find({
-    matchId: normalizeMatchId(matchId),
-    seq: { $gt: since },
-  })
-    .sort({ seq: 1 })
-    .lean()
+  return readArchivedAndLiveBallsAfter(normalizeMatchId(matchId), since)
+}
+
+export async function listBallsBefore(matchId, before, limit = 60) {
+  if (!isSafeNonNegativeInteger(before) || before < 1) {
+    throw new TypeError('before must be a positive safe integer.')
+  }
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
+    throw new TypeError('limit must be an integer from 1 through 100.')
+  }
+  return readBallsBefore(normalizeMatchId(matchId), before, limit)
 }
 
 export async function processDelivery(matchId, deliveryOutcome) {
@@ -284,7 +291,12 @@ export async function processDelivery(matchId, deliveryOutcome) {
       .select({ seq: 1, _id: 0 })
       .session(session)
       .lean()
-    const lastCommittedSeq = latestBall?.seq ?? 0
+    const latestArchive = await BallArchive.findOne({ matchId: normalizedMatchId })
+      .sort({ lastSeq: -1 })
+      .select({ lastSeq: 1, _id: 0 })
+      .session(session)
+      .lean()
+    const lastCommittedSeq = Math.max(latestBall?.seq ?? 0, latestArchive?.lastSeq ?? 0)
     if (match.lastSeq !== lastCommittedSeq) {
       throw new Error(
         `Match sequence state is inconsistent: lastSeq=${match.lastSeq}, last committed ball=${lastCommittedSeq}.`,

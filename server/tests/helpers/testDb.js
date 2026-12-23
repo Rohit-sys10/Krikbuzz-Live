@@ -3,10 +3,11 @@ import { MongoMemoryReplSet, MongoMemoryServer } from 'mongodb-memory-server'
 import { User } from '../../models/User.js'
 import { Match } from '../../models/Match.js'
 import { Ball } from '../../models/Ball.js'
+import { BallArchive } from '../../models/BallArchive.js'
 import { Prediction } from '../../models/Prediction.js'
 import { ChatMessage } from '../../models/ChatMessage.js'
 
-const models = [User, Match, Ball, Prediction, ChatMessage]
+const models = [User, Match, Ball, BallArchive, Prediction, ChatMessage]
 
 /**
  * Starts an isolated in-memory MongoDB and builds every model index.
