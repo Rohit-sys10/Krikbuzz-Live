@@ -1,0 +1,175 @@
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import mongoose from 'mongoose'
+import { Ball } from '../../models/Ball.js'
+import { Match } from '../../models/Match.js'
+import {
+  assertTransactionSupport,
+  advanceDemoCycle,
+  getMatchById,
+  initializeDemoMatch,
+  listBallsAfter,
+  listMatches,
+  processDelivery,
+} from '../../services/match.service.js'
+import { clearDatabase, startTestDatabase } from '../helpers/testDb.js'
+
+let testDb
+
+beforeAll(async () => {
+  testDb = await startTestDatabase({ transactionSupport: true })
+})
+
+beforeEach(async () => {
+  await clearDatabase()
+})
+
+afterEach(() => {
+  vi.restoreAllMocks()
+})
+
+afterAll(async () => {
+  await testDb.stop()
+})
+
+describe('transactional match service', () => {
+  it('uses a replica-set test database with transaction support', async () => {
+    const hello = await mongoose.connection.db.admin().command({ hello: 1 })
+    expect(hello.setName).toBeTruthy()
+    expect(hello.isWritablePrimary).toBe(true)
+    await expect(assertTransactionSupport()).resolves.toBeUndefined()
+  })
+
+  it('idempotently initializes demo and loads its persisted state on restart', async () => {
+    const initial = await initializeDemoMatch({ maxOvers: 2 })
+    const [duplicate, concurrentDuplicate] = await Promise.all([
+      initializeDemoMatch({ maxOvers: 1 }),
+      initializeDemoMatch({ maxOvers: 3 }),
+    ])
+    const committed = await processDelivery('demo', { batRuns: 4 })
+    const restarted = await initializeDemoMatch({ maxOvers: 1 })
+
+    expect(initial._id.toString()).toBe(duplicate._id.toString())
+    expect(initial._id.toString()).toBe(concurrentDuplicate._id.toString())
+    expect(restarted._id.toString()).toBe(initial._id.toString())
+    expect(restarted.maxOvers).toBe(2)
+    expect(restarted.lastSeq).toBe(committed.event.seq)
+    expect(restarted.runs).toBe(4)
+    expect(await Match.countDocuments({ matchId: 'demo' })).toBe(1)
+    expect((await listMatches()).map((match) => match.matchId)).toEqual(['demo'])
+  })
+
+  it('rolls back the inserted ball when the Match update fails', async () => {
+    await initializeDemoMatch({ maxOvers: 2 })
+    vi.spyOn(Match, 'updateOne').mockRejectedValueOnce(new Error('forced Match update failure'))
+
+    await expect(processDelivery('demo', { batRuns: 4 })).rejects.toThrow(
+      'forced Match update failure',
+    )
+    expect(await Ball.countDocuments({ matchId: 'demo' })).toBe(0)
+    expect((await getMatchById('demo')).lastSeq).toBe(0)
+
+    const next = await processDelivery('demo', { batRuns: 1 })
+    expect(next.event.seq).toBe(1)
+    expect((await getMatchById('demo')).lastSeq).toBe(1)
+  })
+
+  it('retries a transient transaction conflict without leaving a sequence gap', async () => {
+    await initializeDemoMatch({ maxOvers: 2 })
+    const updateOne = Match.updateOne.bind(Match)
+    const transientError = Object.assign(new Error('transient write conflict'), { code: 112 })
+    const updateSpy = vi.spyOn(Match, 'updateOne')
+    updateSpy.mockRejectedValueOnce(transientError)
+    updateSpy.mockImplementation((...args) => updateOne(...args))
+
+    const result = await processDelivery('demo', { batRuns: 2 })
+
+    expect(updateSpy).toHaveBeenCalledTimes(2)
+    expect(result.event.seq).toBe(1)
+    expect(await Ball.countDocuments({ matchId: 'demo' })).toBe(1)
+    expect((await getMatchById('demo')).lastSeq).toBe(1)
+  })
+
+  it('assigns unique increasing sequences for concurrent delivery requests', async () => {
+    await initializeDemoMatch({ maxOvers: 20 })
+    const results = await Promise.all(
+      Array.from({ length: 5 }, () => processDelivery('demo', { batRuns: 0 })),
+    )
+    const sequences = results.map((result) => result.event.seq).sort((a, b) => a - b)
+
+    expect(sequences).toEqual([1, 2, 3, 4, 5])
+    expect(await Ball.countDocuments({ matchId: 'demo' })).toBe(5)
+    expect((await getMatchById('demo')).lastSeq).toBe(5)
+  })
+
+  it('retrieves every replay ball in ascending sequence order without truncation', async () => {
+    await initializeDemoMatch({ maxOvers: 20 })
+    const player = { id: 'player-1', name: 'Replay Batter' }
+    const bowler = { id: 'player-2', name: 'Replay Bowler' }
+    const balls = Array.from({ length: 125 }, (_, index) => {
+      const seq = index + 1
+      return {
+        matchId: 'demo',
+        seq,
+        cycle: 1,
+        innings: 1,
+        over: Math.floor(index / 6) + 1,
+        deliveryInOver: (index % 6) + 1,
+        batRuns: 0,
+        extras: 0,
+        extraType: null,
+        totalRuns: 0,
+        isWicket: false,
+        dismissalType: null,
+        isLegal: true,
+        batter: player,
+        bowler,
+        scoreAfter: { runs: 0, wickets: 0, legalBalls: seq },
+      }
+    })
+    await Ball.insertMany(balls)
+
+    const replay = await listBallsAfter('demo', 24)
+    expect(replay).toHaveLength(101)
+    expect(replay[0].seq).toBe(25)
+    expect(replay[replay.length - 1].seq).toBe(125)
+    expect(replay.every((ball, index) => index === 0 || replay[index - 1].seq < ball.seq)).toBe(true)
+  })
+
+  it('preserves sequence history across innings and starts the next cycle without deleting balls', async () => {
+    await initializeDemoMatch({ maxOvers: 1 })
+    let delivery
+    for (let ball = 0; ball < 6; ball += 1) {
+      delivery = await processDelivery('demo', { batRuns: 0 })
+    }
+
+    expect(delivery.transition.inningsChanged).toBe(true)
+    expect(delivery.event.scoreAfter.legalBalls).toBe(6)
+    expect(delivery.scoreboard.innings).toBe(2)
+    expect(delivery.scoreboard.target).toBe(1)
+
+    const completed = await processDelivery('demo', { batRuns: 1 })
+    expect(completed.transition.matchCompleted).toBe(true)
+    expect(completed.event.seq).toBe(7)
+    expect(completed.scoreboard.result).toEqual({
+      type: 'wickets',
+      winnerTeam: completed.scoreboard.battingTeam,
+      margin: 10,
+    })
+
+    const nextCycle = await advanceDemoCycle()
+    expect(nextCycle.cycle).toBe(2)
+    expect(nextCycle.lastSeq).toBe(7)
+    expect(nextCycle.status).toBe('upcoming')
+    expect(nextCycle.runs).toBe(0)
+    expect(nextCycle.inningsHistory).toEqual([])
+    expect(await Ball.countDocuments({ matchId: 'demo' })).toBe(7)
+
+    const nextDelivery = await processDelivery('demo', { batRuns: 0 })
+    expect(nextDelivery.event.seq).toBe(8)
+    expect(nextDelivery.event.cycle).toBe(2)
+    expect((await listBallsAfter('demo', 6)).map((ball) => [ball.seq, ball.cycle])).toEqual([
+      [7, 1],
+      [8, 2],
+    ])
+  })
+})

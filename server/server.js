@@ -2,6 +2,8 @@ import http from 'node:http'
 import { createApp } from './app.js'
 import { env } from './config/env.js'
 import { connectDatabase } from './config/db.js'
+import { assertTransactionSupport } from './services/match.service.js'
+import { simulator } from './services/simulator.service.js'
 
 const app = createApp()
 
@@ -14,6 +16,10 @@ let closing = false
 
 async function start() {
   database = await connectDatabase()
+  if (env.simulatorEnabled) await assertTransactionSupport()
+  if (simulator.start()) {
+    console.log(`[simulator] Automatic demo delivery loop enabled (${env.simulatorIntervalMs} ms interval).`)
+  }
 
   server.listen(env.port, () => {
     console.log(`[server] Krikbuzz Live API listening on http://localhost:${env.port} (${env.nodeEnv})`)
@@ -36,6 +42,8 @@ async function shutdown(signal) {
     server.close(resolve)
     server.closeIdleConnections?.()
   })
+
+  await simulator.stop()
 
   if (database) {
     await database.close()

@@ -24,6 +24,9 @@ describe('live match configuration', () => {
       }).success,
     ).toBe(false)
     expect(
+      envSchema.safeParse({ NODE_ENV: 'development', SIMULATOR_INTERVAL_MS: '3001' }).success,
+    ).toBe(false)
+    expect(
       envSchema.safeParse({ NODE_ENV: 'development', DEMO_MAX_OVERS: '2.5' }).success,
     ).toBe(false)
     expect(

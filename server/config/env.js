@@ -26,7 +26,7 @@ export const envSchema = z
     JWT_EXPIRES_IN: z.string().trim().min(1).default('7d'),
     CLIENT_URL: z.string().trim().min(1).default('http://localhost:5173'),
     SIMULATOR_ENABLED: z.enum(['true', 'false']).default('true').transform((value) => value === 'true'),
-    SIMULATOR_INTERVAL_MS: z.coerce.number().int().min(1).max(60000).default(2500),
+    SIMULATOR_INTERVAL_MS: z.coerce.number().int().min(1).max(3000).default(2500),
     DEMO_MAX_OVERS: z.coerce.number().int().min(1).max(100).default(5),
   })
   .superRefine((value, ctx) => {

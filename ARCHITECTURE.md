@@ -37,15 +37,15 @@ and how the mandatory future competition contracts fit in without rewrites.
 
 | Concern              | Where                              | Notes                                                                    |
 | -------------------- | ---------------------------------- | ------------------------------------------------------------------------ |
-| Environment          | `config/env.js`                    | Zod-validated; production requires `MONGODB_URI` + `JWT_SECRET` (≥32); simulator settings are validated and disabled in tests |
-| Database             | `config/db.js`                     | Atlas URI when set; temporary in-memory MongoDB in non-production only   |
+| Environment          | `config/env.js`                    | Zod-validated; production requires `MONGODB_URI` + `JWT_SECRET` (≥32); simulator interval is 1–3000 ms and disabled in tests |
+| Database             | `config/db.js`                     | MongoDB URI when set; transaction-capable in-memory replica set fallback |
 | Security headers     | `app.js` (`helmet`)                | `x-powered-by` disabled                                                   |
 | CORS                 | `app.js` (`cors`)                  | Allowed origins from `CLIENT_URL`, `Authorization` header allowed          |
 | Body handling        | `app.js` (`express.json`)          | 10 kb limit; malformed JSON → `400 INVALID_JSON`                          |
 | Unknown routes       | `middleware/error.js` (`notFound`) | Structured `404 NOT_FOUND`                                                |
 | Errors               | `middleware/error.js`              | Maps HttpError, Mongoose validation/cast, duplicate key, body-parser      |
 | Validation           | `middleware/validate.js` + Zod     | Field-level `details[]` in error responses                                |
-| Graceful shutdown    | `server.js`                        | SIGINT/SIGTERM → stop accepting, close idle sockets, disconnect DB (10 s force-exit guard) |
+| Graceful shutdown    | `server.js`                        | SIGINT/SIGTERM → stop accepting, drain simulator, disconnect DB (10 s force-exit guard) |
 
 ### Error contract
 
@@ -86,6 +86,8 @@ bowling style), `format`, `status` (`upcoming | live | completed`), `innings`, `
 `maxOvers`, `striker`, `nonStriker`, `bowler`, `freeHit`, `target`, current-innings `playerStats`,
 `inningsHistory` (including each completed innings' player-stat snapshot) and `result`. Integer
 score and configuration values are validated as safe integers. Indexes: `matchId` unique, `status`.
+`deliveryAttempts` is the current over's attempt count and resets at over completion; it is separate
+from innings-wide `legalBalls`.
 
 ### Ball
 
@@ -110,7 +112,8 @@ identifiers, a batting order and bowling-style metadata.
 `validators/match.validator.js` validates normalized public match IDs and non-negative integer
 `since` query values. `SIMULATOR_ENABLED`, `SIMULATOR_INTERVAL_MS` (default 2500) and
 `DEMO_MAX_OVERS` (default 5) are parsed in `config/env.js`; test mode always disables simulation.
-These settings and schemas do not implement a simulator, route or WebSocket.
+The automatic simulator is implemented by the service described below; match routes and WebSockets
+remain future work.
 
 ### Cricket rules engine
 
@@ -127,6 +130,24 @@ successful chases, ties and failed chases. Run-outs, DLS, super overs and mixed-
 outside this deliberately limited rules subset. The engine is pure: it does not persist, schedule,
 or broadcast deliveries. `formatOvers` derives displayed overs from integer legal balls; run rate is
 `runs * 6 / legalBalls` and is zero before the first legal delivery.
+
+### Match service and automatic simulator
+
+`services/match.service.js` exports idempotent demo initialization, match listing/lookup, untruncated
+ordered ball replay, transactional `processDelivery`, completed-cycle restart and transaction
+capability verification. For each delivery, one MongoDB transaction reads Match and the highest
+committed Ball sequence, applies `applyDelivery`, inserts the Ball and compare-and-set updates Match
+using the previous `lastSeq`. The unique `{ matchId, seq }` index and bounded transient/duplicate
+conflict retries protect concurrent callers. An aborted transaction leaves neither write committed;
+ambiguous commit outcomes are checked against persisted event/state before returning.
+
+`services/simulator.service.js` exports weighted `generateDeliveryOutcome` and an injectable
+`createSimulator` loop. One tick finishes before another is scheduled; the interval is capped at
+3000 ms. `server.js` starts it only after connecting to a transaction-capable MongoDB and drains it
+before disconnecting. A completed cycle resets current innings state, increments `cycle`, preserves
+`lastSeq` and leaves historical Ball documents intact. The backend currently supports one
+simulator-owning instance; there is no distributed lease or worker coordination. Automated tests
+disable the default simulator; transaction integration uses an in-memory replica set.
 
 ### Prediction
 
@@ -275,7 +296,9 @@ palette tokens are used; `line` is a derived border tint between `surface` and `
   `models.test.js` (unique email, Match team rules/defaults/validation and innings scorecard
   snapshots, Ball unique sequence + after-sequence query + indexes/outcome validation, Prediction
   unique window + buckets + defaults + indexes, ChatMessage length/trimming + chronological index),
-  `live-match-foundation.test.js` (configuration, demo data and validators), and
+  `live-match-foundation.test.js` (configuration, demo data and validators),
+  `integration/match.service.test.js` (transactions, rollback, concurrency, restart/cycle behavior
+  and complete ordered replay), `unit/simulator.test.js` (weights, timer and lifecycle), and
   `tests/unit/cricket.engine.test.js` (scoring, extras, statistics, rotation, wickets, innings/results,
   invalid input and immutability).
 - Frontend verification: `npm run build`, plus manual/responsive browser checks at 360, 390, 768
@@ -287,7 +310,8 @@ palette tokens are used; `line` is a derived border tint between `surface` and `
 - **Client**: static Vite build (`client/dist`). Set `VITE_API_BASE_URL` to the deployed API URL
   including `/api`, and add the client origin to the server's `CLIENT_URL`.
 - **Server**: any Node host. Set `NODE_ENV=production`, `MONGODB_URI` (Atlas, with network access
-  for the host), a 32+ character `JWT_SECRET`, `JWT_EXPIRES_IN` and `CLIENT_URL`. Respect the
+  for the host, configured as a replica set or sharded cluster for transactions), a 32+ character
+  `JWT_SECRET`, `JWT_EXPIRES_IN` and `CLIENT_URL`. Respect the
   platform `PORT`. `mongodb-memory-server` is never used in production (the server fails fast).
 - Create the competition administrator against the production database with
   `npm run create-admin` and `ADMIN_*` variables.

@@ -5,9 +5,10 @@ production-shaped MERN setup with real MongoDB-backed authentication and a respo
 skeleton that every upcoming feature module can plug into.
 
 > **Foundation scope.** Real and working: Express API, MongoDB models, pure cricket rules engine,
-> JWT auth, role checks, admin provisioning script, fan/admin authentication UI, protected dashboard routing.
+> transactional match service and single-instance automatic demo simulator, JWT auth, role checks,
+> admin provisioning script, fan/admin authentication UI and protected dashboard routing.
 > Visual preview only (clearly labelled static demo data): live scoreboard, commentary, prediction
-> panel, leaderboard, fan chat, Ask the Match and admin controls. The match simulator, WebSocket
+> panel, leaderboard, fan chat, Ask the Match and admin controls. Match HTTP routes, WebSocket
 > transport, prediction scoring, AI commentary, AI moderation and Q&A are **not** implemented yet.
 
 ## Tech stack
@@ -40,7 +41,7 @@ Deferred on purpose: `ws`, Gemini/Groq, Redis Pub/Sub.
 │   ├── index.html
 │   ├── vite.config.js           # Dev proxy: /api -> http://localhost:5000
 │   └── package.json
-├── server/                      # Express API (ES modules)
+├── server/                      # Express API and match services (ES modules)
 │   ├── config/                  # env validation (Zod), MongoDB connection
 │   ├── controllers/             # HTTP handlers (auth)
 │   ├── engines/                 # Pure cricket state transitions
@@ -65,11 +66,13 @@ Deferred on purpose: `ws`, Gemini/Groq, Redis Pub/Sub.
 ### Prerequisites
 
 - Node.js 20 or newer (tested on Node 24).
-- A MongoDB connection string (MongoDB Atlas or any MongoDB 7+ instance) for real persistence.
+- A MongoDB connection string for real persistence. Transactional match services require a replica
+  set or sharded cluster (MongoDB Atlas supports this); a standalone server is insufficient.
 
 > **Local fallback:** if `MONGODB_URI` is left empty while `NODE_ENV` is `development`, the server
-> starts a temporary in-memory MongoDB via `mongodb-memory-server`. Auth works end-to-end, but data
-> is lost when the server restarts. `MONGODB_URI` is mandatory in production.
+> starts a temporary single-node in-memory MongoDB replica set via `mongodb-memory-server`. This
+> supports transactions locally, but data is lost when the server restarts. `MONGODB_URI` is
+> mandatory in production.
 
 ### 1. Configure environment (repository root)
 
@@ -135,7 +138,7 @@ of uploading a local `.env`: Railway receives backend variables (`PORT`, `NODE_E
 | `JWT_EXPIRES_IN` | Token lifetime; defaults to `7d`. |
 | `CLIENT_URL` | Comma-separated allowed browser origins; defaults to `http://localhost:5173`. |
 | `SIMULATOR_ENABLED` | Enables the future simulator outside test mode; defaults to `true`. |
-| `SIMULATOR_INTERVAL_MS` | Configured simulator interval in milliseconds; defaults to `2500`. |
+| `SIMULATOR_INTERVAL_MS` | Simulator interval from 1–3000 ms; defaults to `2500`. |
 | `DEMO_MAX_OVERS` | Default over limit for the automatic demo match; defaults to `5`. |
 | `VITE_API_BASE_URL` | Public browser API base URL; defaults to `/api` for the local Vite proxy. |
 | `API_PROXY_TARGET` | Optional Vite development proxy target; defaults to `http://localhost:5000`. |
@@ -224,18 +227,21 @@ All score numerals use `tabular-nums`.
 ## Testing and build checks
 
 ```bash
-cd server && npm test       # Vitest + Supertest, 70 tests
+cd server && npm test       # Vitest + Supertest, 84 tests
 cd client && npm run build  # Vite production build
 ```
 
-The server suite uses an isolated in-memory MongoDB per test file (`tests/helpers/testDb.js`). It
-never reads `MONGODB_URI` from the environment, so it cannot touch a real database. Covered:
+The server suites use isolated in-memory databases and a single-node replica set for transaction
+integration tests (`tests/helpers/testDb.js`). They never read `MONGODB_URI` from the environment,
+so they cannot touch a real database. Covered:
 exact health response, registration validation, duplicate/normalized email, password hashing and
 hash exclusion, login success/failure, admin role-gated login, missing/invalid/expired JWTs,
 fan/admin middleware restrictions, and database uniqueness constraints/indexes for `User`, `Match`,
 `Ball`, `Prediction` and `ChatMessage`. The live-match foundation suite checks simulator
 configuration, fictional team integrity and match-id/since validators. Pure cricket engine tests
 cover scoring, extras, statistics, over/innings transitions, wickets, results and immutability.
+Match-service integration tests cover transactions, rollback, concurrency, restart recovery, cycle
+transitions and untruncated ordered replay; simulator unit tests cover weights and lifecycle.
 
 ## Demo data vs. real data
 
@@ -257,7 +263,8 @@ CSRF strategy; the `services/api.js` boundary is the single place to change.
 
 ## Intentionally deferred
 
-- Match simulator (continuous loop, `demo` public ID, delivery sequence, ≥1 ball every 3 seconds)
+- Additional simulator owners / distributed coordination (one simulator-owning backend instance only)
+- Admin-triggered match-control routes and delivery scheduling controls
 - WebSocket endpoint `/ws?matchId=demo&since=sequence` (`type: "ball"` events with increasing `seq`)
 - `GET /api/matches`, `GET /api/matches/:id/balls?since=sequence`
 - Prediction submission, server-side locking and scoring (10 / 3 / 0 points)
@@ -278,10 +285,10 @@ CSRF strategy; the `services/api.js` boundary is the single place to change.
 
 ## Suggested next module
 
-**Match Simulator + Live Ball Feed**: create the `demo` match document and the simulator loop that
-feeds validated outcomes through `applyDelivery`, expose `GET /api/matches` and
+**Match API + Live Ball Feed**: expose `GET /api/matches` and
 `GET /api/matches/:id/balls?since=sequence`, then attach the WebSocket server to the exported HTTP
-server in `server.js`. Replace `demoMatch` reads in `Scoreboard`, `CurrentOver`, `CommentaryFeed`
+server in `server.js`. Reuse the transactional service and `applyDelivery` engine rather than
+reimplementing match state transitions. Replace `demoMatch` reads in `Scoreboard`, `CurrentOver`, `CommentaryFeed`
 and `MatchStatusBar` with a store fed by those endpoints — the component contracts already accept
 the same shapes.
 
