@@ -1,49 +1,17 @@
-import { useState } from 'react'
-import { Send, ShieldAlert, ShieldCheck } from 'lucide-react'
-import { demoMatch } from '../data/demoMatch.js'
-import { cn } from '../utils/format.js'
+import { Send, ShieldCheck } from 'lucide-react'
 
 export function FanChat() {
-  const [draft, setDraft] = useState('')
-  const [notice, setNotice] = useState('')
-
-  function handleSubmit(event) {
-    event.preventDefault()
-    setNotice("Fan chat isn't connected yet. Your message was not sent.")
-  }
-
   return (
     <div>
       <p className="mb-3 text-xs leading-relaxed text-muted">
-        Static chat preview. Live fan messages, AI moderation and rate limiting are not active in
-        this phase.
+        Fan chat, moderation and rate limiting are not connected yet. No sample messages are shown.
       </p>
 
-      <ul className="flex max-h-72 flex-col gap-2.5 overflow-y-auto pr-1" aria-label="Sample fan messages">
-        {demoMatch.chatPreview.map((message) => (
-          <li
-            key={message.id}
-            className={cn(
-              'rounded-xl border px-3 py-2.5 text-sm',
-              message.system ? 'border-warning/25 bg-warning/10' : 'border-line bg-surface-2',
-            )}
-          >
-            {message.system ? (
-              <p className="flex items-start gap-2 text-xs leading-relaxed text-warning">
-                <ShieldAlert size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
-                <span>{message.text}</span>
-              </p>
-            ) : (
-              <>
-                <p className="text-xs font-semibold text-primary">{message.name}</p>
-                <p className="mt-0.5 leading-relaxed text-foreground/90">{message.text}</p>
-              </>
-            )}
-          </li>
-        ))}
-      </ul>
+      <div className="flex min-h-20 items-center justify-center rounded-xl border border-dashed border-line px-4 py-5 text-center text-sm text-muted" role="status">
+        There are no match messages to display.
+      </div>
 
-      <form onSubmit={handleSubmit} className="mt-3">
+      <form className="mt-3">
         <label htmlFor="fan-chat-message" className="sr-only">
           Message for the fan chat
         </label>
@@ -52,36 +20,23 @@ export function FanChat() {
             id="fan-chat-message"
             type="text"
             className="field min-w-0 flex-1"
-            placeholder="Share your take on the match"
-            value={draft}
-            maxLength={280}
-            onChange={(event) => {
-              setDraft(event.target.value)
-              if (notice) setNotice('')
-            }}
-            aria-describedby="fan-chat-feedback"
+            placeholder="Chat is not available yet"
+            disabled
           />
-          <button type="submit" className="btn btn-primary shrink-0 px-4" aria-label="Send message">
+          <button
+            type="submit"
+            className="btn btn-primary shrink-0 px-4 disabled:cursor-not-allowed disabled:opacity-50"
+            aria-label="Send message"
+            disabled
+          >
             <Send size={15} aria-hidden="true" />
             <span className="hidden sm:inline">Send</span>
           </button>
         </div>
-
-        <div className="mt-2 flex items-start justify-between gap-3" id="fan-chat-feedback" aria-live="polite">
-          {notice ? (
-            <p role="status" className="rounded-lg border border-warning/30 bg-warning/10 px-3 py-1.5 text-xs text-warning">
-              {notice}
-            </p>
-          ) : (
-            <p className="flex items-start gap-1.5 text-[11px] leading-relaxed text-muted">
-              <ShieldCheck size={13} className="mt-0.5 shrink-0 text-primary/80" aria-hidden="true" />
-              AI moderation and rate-limit feedback will appear here once chat is connected.
-            </p>
-          )}
-          <span className="shrink-0 text-[11px] tabular-nums text-muted" aria-hidden="true">
-            {draft.length}/280
-          </span>
-        </div>
+        <p className="mt-2 flex items-start gap-1.5 text-[11px] leading-relaxed text-muted">
+          <ShieldCheck size={13} className="mt-0.5 shrink-0 text-muted" aria-hidden="true" />
+          Sending is disabled until chat and moderation are implemented.
+        </p>
       </form>
     </div>
   )

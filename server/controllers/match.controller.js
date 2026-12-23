@@ -24,7 +24,16 @@ function publicMatch(match) {
   return {
     matchId: match.matchId,
     cycle: match.cycle,
-    teams: match.teams.map(({ id, name, shortName }) => ({ id, name, shortName })),
+    teams: match.teams.map(({ id, name, shortName, players }) => ({
+      id,
+      name,
+      shortName,
+      players: players.map(({ id: playerId, name: playerName, battingOrder }) => ({
+        id: playerId,
+        name: playerName,
+        battingOrder,
+      })),
+    })),
     format: match.format,
     status: match.status,
     innings: match.innings,

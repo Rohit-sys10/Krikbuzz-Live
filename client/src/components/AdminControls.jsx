@@ -1,20 +1,34 @@
-import { Lock, ShieldCheck } from 'lucide-react'
+import { useState } from 'react'
+import { Play, ShieldCheck } from 'lucide-react'
+import { simulateDelivery } from '../services/matchApi.js'
+import { useMatchStore } from '../stores/matchStore.js'
+import { getApiErrorMessage } from '../utils/format.js'
 import { SectionCard } from './SectionCard.jsx'
 import { StatusBadge } from './StatusBadge.jsx'
-import { demoMatch } from '../data/demoMatch.js'
 
-const PLANNED_CONTROLS = [
-  'Start or pause the continuously looping demo match simulator',
-  'Step individual deliveries and inspect the integer sequence',
-  'Open a new match cycle without resetting delivery sequence numbers',
-]
-
-/**
- * Visible only to authenticated administrators. Nothing in this foundation
- * phase can change match state; simulator controls arrive in a later module.
- */
 export function AdminControls({ user, className }) {
+  const match = useMatchStore((state) => state.currentMatch)
+  const applySnapshot = useMatchStore((state) => state.applySnapshot)
+  const applyBalls = useMatchStore((state) => state.applyBalls)
+  const [isSimulating, setIsSimulating] = useState(false)
+  const [error, setError] = useState('')
+
   if (user?.role !== 'admin') return null
+
+  async function handleSimulate() {
+    if (!match || isSimulating) return
+    setIsSimulating(true)
+    setError('')
+    try {
+      const result = await simulateDelivery(match.matchId)
+      applySnapshot(result.scoreboard)
+      applyBalls([result.event])
+    } catch (requestError) {
+      setError(getApiErrorMessage(requestError))
+    } finally {
+      setIsSimulating(false)
+    }
+  }
 
   return (
     <SectionCard
@@ -22,35 +36,39 @@ export function AdminControls({ user, className }) {
       title="Administrator Controls"
       icon={ShieldCheck}
       className={className}
-      action={<StatusBadge tone="warning" dot>Not yet implemented</StatusBadge>}
+      action={<StatusBadge tone="neutral">Admin only</StatusBadge>}
     >
       <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:gap-6">
         <span
-          className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-warning/30 bg-warning/10 text-warning"
+          className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-primary/30 bg-primary/10 text-primary"
           aria-hidden="true"
         >
-          <Lock size={19} />
+          <Play size={19} />
         </span>
         <div className="min-w-0 flex-1">
           <p className="text-sm leading-relaxed text-foreground/95">
-            You are signed in as an administrator<span className="text-muted"> ({user.email})</span>.
-            Match simulator controls belong to a later module, so nothing on this page can change
-            the match yet.
+            Signed in as an administrator ({user.email}). A controlled delivery uses the same server-side
+            simulator queue and transaction path as automatic simulation.
           </p>
-          <ul className="mt-3 space-y-1.5 text-sm text-muted">
-            {PLANNED_CONTROLS.map((control) => (
-              <li key={control} className="flex items-start gap-2">
-                <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-warning/70" aria-hidden="true" />
-                <span>{control}</span>
-              </li>
-            ))}
-          </ul>
-          <div className="mt-4 flex flex-wrap gap-2">
-            <StatusBadge tone="neutral">Match ID: {demoMatch.publicId}</StatusBadge>
-            <StatusBadge tone="neutral">Cycle: {demoMatch.cycle}</StatusBadge>
-            <StatusBadge tone="neutral">Latest sequence: {demoMatch.latestSequence}</StatusBadge>
-          </div>
-          <p className="mt-2 text-[11px] text-muted">Preview placeholders from static demo data.</p>
+          {match ? (
+            <div className="mt-3 flex flex-wrap gap-2">
+              <StatusBadge tone="neutral">Match ID: {match.matchId}</StatusBadge>
+              <StatusBadge tone="neutral">Cycle: {match.cycle}</StatusBadge>
+              <StatusBadge tone="neutral">Latest sequence: {match.lastSeq}</StatusBadge>
+            </div>
+          ) : (
+            <p className="mt-3 text-xs text-muted">Waiting for the match snapshot.</p>
+          )}
+          <button
+            type="button"
+            className="btn btn-primary mt-4"
+            onClick={handleSimulate}
+            disabled={!match || isSimulating}
+            aria-busy={isSimulating}
+          >
+            {isSimulating ? 'Simulating…' : 'Simulate one delivery'}
+          </button>
+          {error && <p className="mt-3 text-sm text-danger" role="alert">{error}</p>}
         </div>
       </div>
     </SectionCard>

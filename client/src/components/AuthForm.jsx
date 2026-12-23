@@ -16,7 +16,7 @@ const COPY = {
   'fan-signup': {
     eyebrow: 'Join the stands',
     title: 'Create your fan account',
-    subtitle: 'One account for predictions, fan chat and the leaderboard.',
+    subtitle: 'Create an account to follow the live match centre.',
     submit: 'Create Account',
     submitting: 'Creating account...',
   },

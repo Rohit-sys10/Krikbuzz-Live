@@ -68,7 +68,12 @@ describe('GET /api/matches', () => {
     expect(response.body.matches[0]).toHaveProperty('nonStriker')
     expect(response.body.matches[0]).toHaveProperty('bowler')
     expect(response.body.matches[0]).not.toHaveProperty('_id')
-    expect(response.body.matches[0].teams[0]).not.toHaveProperty('players')
+    expect(response.body.matches[0].teams[0].players).toHaveLength(11)
+    expect(response.body.matches[0].teams[0].players[0]).toEqual({
+      id: expect.any(String),
+      name: expect.any(String),
+      battingOrder: expect.any(Number),
+    })
     expect(JSON.stringify(response.body)).not.toContain('passwordHash')
   })
 })

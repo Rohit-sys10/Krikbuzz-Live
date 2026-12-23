@@ -1,9 +1,17 @@
-import { demoMatch } from '../data/demoMatch.js'
+import { useMatchView } from '../hooks/useMatchView.js'
+import { useMatchStore } from '../stores/matchStore.js'
 import { cn } from '../utils/format.js'
+import { getSyncPresentation } from '../utils/matchView.js'
 import { StatusBadge } from './StatusBadge.jsx'
 
 export function MatchStatusBar({ className }) {
-  const { label, format, oversPerInnings, venue, innings, battingTeam, bowlingTeam } = demoMatch
+  const view = useMatchView()
+  const syncStatus = useMatchStore((state) => state.syncStatus)
+  const isSyncing = useMatchStore((state) => state.isSyncing)
+  const error = useMatchStore((state) => state.error)
+  const lastSyncedAt = useMatchStore((state) => state.lastSyncedAt)
+  const retrySync = useMatchStore((state) => state.retrySync)
+  const presentation = getSyncPresentation(view?.match, syncStatus, isSyncing)
 
   return (
     <div
@@ -14,23 +22,49 @@ export function MatchStatusBar({ className }) {
       aria-label="Match status"
     >
       <div className="flex flex-wrap items-center gap-2">
-        <StatusBadge tone="warning" dot>
-          {label}
-        </StatusBadge>
+        <StatusBadge tone={presentation.tone} dot>{presentation.label}</StatusBadge>
         <StatusBadge tone="neutral">
-          {format} · {oversPerInnings} overs
+          {view ? view.formatLabel : 'Demo match'}
         </StatusBadge>
-        <StatusBadge tone="neutral">{innings.label}</StatusBadge>
-        <span className="text-xs text-muted">{venue}</span>
+        {view && (
+          <>
+            <StatusBadge tone="neutral">{view.inningsLabel}</StatusBadge>
+            <StatusBadge tone="neutral">Cycle {view.match.cycle}</StatusBadge>
+          </>
+        )}
       </div>
 
       <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-sm">
-        <span className="font-display font-bold">{battingTeam.name}</span>
-        <span className="text-xs text-muted">vs</span>
-        <span className="font-display font-bold">{bowlingTeam.name}</span>
-        <span className="hidden h-4 w-px bg-line sm:block" aria-hidden="true" />
-        <span className="text-xs text-muted">Live connection not enabled</span>
+        {view ? (
+          <>
+            <span className="font-display font-bold">{view.battingTeam?.name ?? '—'}</span>
+            <span className="text-xs text-muted">vs</span>
+            <span className="font-display font-bold">{view.bowlingTeam?.name ?? '—'}</span>
+          </>
+        ) : (
+          <span className="text-xs text-muted">Loading the authoritative match snapshot…</span>
+        )}
+        {lastSyncedAt && (
+          <>
+            <span className="hidden h-4 w-px bg-line sm:block" aria-hidden="true" />
+            <span className="text-xs text-muted">
+              Last synced {new Date(lastSyncedAt).toLocaleTimeString()}
+            </span>
+          </>
+        )}
       </div>
+
+      {error && (
+        <div className="flex w-full flex-wrap items-center justify-between gap-3 rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-sm sm:basis-full" role="alert">
+          <p>
+            {view ? 'Showing the last synchronized score; it may be stale. ' : ''}
+            {error}
+          </p>
+          <button type="button" className="btn btn-secondary h-9 px-3" onClick={retrySync}>
+            Retry
+          </button>
+        </div>
+      )}
     </div>
   )
 }

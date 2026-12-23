@@ -1,14 +1,14 @@
 # Krikbuzz Live
 
 A mobile-first real-time cricket match centre. The foundation and Module 2 live-match data,
-scoring, simulator, REST contracts and minimal public scoreboard are implemented on a
+scoring, simulator, REST contracts and synchronized dashboard scoreboard are implemented on a
 production-shaped MERN stack.
 
 > **Implemented:** Express API, MongoDB models, pure cricket rules engine, transactional match
 > service, single-instance automatic demo simulator, match discovery/replay/admin simulation REST
-> endpoints, a public live scoreboard and ball feed, JWT auth, role checks and admin provisioning.
+> endpoints, the synchronized protected dashboard, JWT auth, role checks and admin provisioning.
 > Prediction scoring, leaderboard, fan chat, Ask the Match, WebSockets and AI remain future work;
-> the protected dashboard's non-match feature panels are static previews.
+> their dashboard sections are honest disabled or empty states.
 
 ## Tech stack
 
@@ -27,14 +27,14 @@ Deferred on purpose: `ws`, Gemini/Groq, Redis Pub/Sub.
 ├── client/                      # React (Vite) single-page app
 │   ├── public/images/           # Stadium visual for the auth screen
 │   ├── src/
-│   │   ├── components/          # LiveScoreboard, BallFeed, AuthForm, static feature previews, ...
-│   │   ├── data/demoMatch.js    # STATIC demonstration data (single source for previews)
+│   │   ├── components/          # Dashboard, scorecard, ball feed, auth and feature-state components
+│   │   ├── hooks/               # Shared match synchronization and view hooks
 │   │   ├── layouts/             # AuthLayout (split screen), DashboardLayout
-│   │   ├── pages/               # MatchPage, AuthPage (3 modes), DashboardPage
+│   │   ├── pages/               # DashboardPage, AuthPage (3 modes), match route redirect
 │   │   ├── services/            # Shared Axios instance + auth/match API calls
-│   │   ├── stores/              # Zustand auth store (token, user, session restore)
-│   │   ├── utils/               # Formatting, API error parsing, form validation
-│   │   ├── App.jsx              # Routes + protected route wiring
+│   │   ├── stores/              # Zustand auth and authoritative match stores
+│   │   ├── utils/               # Formatting, match view adapter, API errors, form validation
+│   │   ├── App.jsx              # Routes + one app-level match synchronizer
 │   │   ├── index.css            # Design tokens + shared component classes
 │   │   └── main.jsx
 │   ├── index.html
@@ -106,9 +106,9 @@ npm install
 npm run dev                 # http://localhost:5173
 ```
 
-Open `http://localhost:5173` for the public demo match. Create a fan account at `/signup` to use
-the protected preview dashboard. Administrators can sign in at `/admin/login` and use the match
-page's one-delivery control.
+Open `http://localhost:5173` and create a fan account at `/signup` to use the protected live
+dashboard. `/dashboard` is the canonical match centre; `/matches/demo` redirects there.
+Administrators can sign in at `/admin/login` and use the dashboard's one-delivery control.
 Vite proxies `/api` to `http://localhost:5000`, so no CORS setup is needed in development.
 
 ### 4. Create an administrator
@@ -196,23 +196,24 @@ Publicly lists match snapshots:
 ```json
 {
   "matches": [{
-    "matchId": "demo", "cycle": 1, "status": "live", "innings": 1,
+    "matchId": "demo", "cycle": 1, "status": "upcoming", "innings": 1,
     "teams": [
-      { "id": "north-stars", "name": "North Stars", "shortName": "NS" },
-      { "id": "coastal-comets", "name": "Coastal Comets", "shortName": "CC" }
+      { "id": "aurora-falcons", "name": "Aurora Falcons", "shortName": "AUR" },
+      { "id": "cinder-waves", "name": "Cinder Waves", "shortName": "CND" }
     ],
-    "battingTeam": "north-stars", "bowlingTeam": "coastal-comets",
-    "runs": 42, "wickets": 2, "legalBalls": 31, "overs": "5.1",
-    "runRate": 8.13, "lastSeq": 34, "maxOvers": 20,
-    "striker": { "id": "…", "name": "…" },
-    "nonStriker": { "id": "…", "name": "…" },
-    "bowler": { "id": "…", "name": "…" }, "target": null
+    "battingTeam": "aurora-falcons", "bowlingTeam": "cinder-waves",
+    "runs": 0, "wickets": 0, "legalBalls": 0, "overs": "0.0",
+    "runRate": 0, "lastSeq": 0, "maxOvers": 5,
+    "striker": { "id": "af-ari-vale", "name": "Ari Vale" },
+    "nonStriker": { "id": "af-mira-sol", "name": "Mira Sol" },
+    "bowler": { "id": "cw-asha-ember", "name": "Asha Ember" }, "target": null
   }]
 }
 ```
 
-The public projection contains only scoreboard fields; it omits MongoDB internals and team squad
-rosters.
+Each public team includes its player `id`, `name` and `battingOrder` so the scoreboard can render
+real player figures. The projection omits private/internal fields such as MongoDB identifiers and
+the squads' non-display metadata.
 
 ### `GET /api/matches/:id/balls?since=<seq>`
 
@@ -242,17 +243,17 @@ same transaction path as the automatic simulator; requests are serialized with a
 | `/login`      | public                                | Fan login                                   |
 | `/signup`     | public                                | Fan signup                                  |
 | `/admin/login`| public (requires an admin account)    | Administrator login                         |
-| `/matches/:matchId` | public                            | Live scoreboard, recent ball feed and match discovery |
-| `/matches`    | public                                | Redirect to `/matches/demo`                  |
-| `/dashboard`  | authenticated fans and administrators | Static previews for future modules         |
-| `/` and `*`   | redirect                              | Redirect to `/matches/demo`                  |
+| `/matches/:matchId` | redirect                         | Redirect to the canonical dashboard |
+| `/matches`    | redirect                              | Redirect to `/matches/demo`                  |
+| `/dashboard`  | authenticated fans and administrators | Live match centre and dashboard sections |
+| `/` and `*`   | redirect                              | Redirect to `/dashboard`                     |
 
 ### Dashboard sections
 
-The single dashboard page contains scroll-linked sections so dedicated feature routes can be added
-later without redesigning the shell: `Live Match`, `Scorecard`, `Ball-by-Ball Commentary`,
-`Predictions`, `Leaderboard`, `Match Interaction` (Fan Chat + Ask the Match tabs) and
-`Administrator Controls` (rendered only for administrators).
+The dashboard retains its original layout and scroll-linked sections: `Live Match`, `Scorecard`,
+`Ball-by-Ball Commentary`, `Predictions`, `Leaderboard`, `Match Interaction` (Fan Chat + Ask the
+Match tabs) and `Administrator Controls` (rendered only for administrators). The match panels use
+the live API; unfinished feature sections show disabled or empty states instead of sample activity.
 
 Desktop uses a ~65/35 split (match centre / interaction panel) with predictions and leaderboard
 beneath. Mobile stacks: sticky compact score bar → predictions → live match → scorecard → interaction
@@ -299,13 +300,16 @@ replay validation, authorization, delivery persistence and cycle continuity; sim
 cover weights, lifecycle and serialization of manual/automatic deliveries. The client package has
 no lint or test script configured; its production build is the available automated check.
 
-## Demo data vs. real data
+## Frontend match synchronization
 
-`/matches/demo` reads match snapshots and ball history from the API; match state and deliveries are
-persisted in MongoDB. The separate protected dashboard's scorecard/interaction/leaderboard feature
-previews still use `client/src/data/demoMatch.js`. The browser polls the public match API every
-2.5 seconds, renders at most 60 deliveries, and does not imply a WebSocket connection. Predictions,
-chat, Q&A and AI remain unimplemented.
+The app-level synchronizer fetches the match snapshot, then replays deliveries after the last
+applied sequence every 2.5 seconds using the existing Axios instance. A Zustand match store
+deduplicates by `matchId + seq`, keeps snapshots monotonic across cycles, and retains only the latest
+60 deliveries for rendering; the backend retains full replay history. The dashboard scoreboard,
+mobile bar, current over, scorecards, previous-innings summary and ball feed all read this same
+state. Failed requests retain the last snapshot with an explicit reconnecting/stale message and
+retry action; no static score fallback is used. `/matches/:matchId` redirects to the protected
+`/dashboard` route. Admin-triggered and automatic deliveries share the server processing path.
 
 ## Authentication storage trade-off
 
@@ -332,14 +336,13 @@ CSRF strategy; the `services/api.js` boundary is the single place to change.
 ## Known limitations
 
 - Development without `MONGODB_URI` uses a throwaway in-memory database; restart resets accounts.
-- The protected `/dashboard` remains a static feature preview; the public `/matches/:matchId` page
-  is the live, API-backed match centre.
+- `/dashboard` is the authenticated live match centre; `/matches/:matchId` redirects to it.
 - Polling is temporary until Module 3 WebSocket delivery. Only one simulator-owning backend is
   supported; deployment must not run multiple automatic simulator instances for the same database.
 - No refresh-token rotation; when the JWT expires the fan signs in again.
 - Auth endpoints have validation but no rate limiting yet.
-- The protected dashboard's admin section remains a placeholder; the public match page exposes
-  one controlled delivery per request to administrators.
+- Prediction, leaderboard, chat and Ask the Match sections remain disabled/empty until their
+  respective APIs are implemented.
 
 ## Suggested next module
 

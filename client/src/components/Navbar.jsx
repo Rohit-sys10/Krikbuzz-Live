@@ -1,7 +1,9 @@
 import { LogOut, ShieldCheck } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { useAuthStore } from '../stores/authStore.js'
+import { useMatchStore } from '../stores/matchStore.js'
 import { cn, getInitials } from '../utils/format.js'
+import { getSyncPresentation } from '../utils/matchView.js'
 import { Logo } from './Logo.jsx'
 import { StatusBadge } from './StatusBadge.jsx'
 
@@ -18,7 +20,12 @@ const NAV_ITEMS = [
 export function Navbar({ onNavigate, onOpenInteraction }) {
   const user = useAuthStore((state) => state.user)
   const logout = useAuthStore((state) => state.logout)
+  const match = useMatchStore((state) => state.currentMatch)
+  const syncStatus = useMatchStore((state) => state.syncStatus)
+  const isSyncing = useMatchStore((state) => state.isSyncing)
+  const error = useMatchStore((state) => state.error)
   const isAdmin = user?.role === 'admin'
+  const syncPresentation = getSyncPresentation(match, syncStatus, isSyncing)
 
   const linkClass =
     'inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-2 text-[13px] font-medium text-muted transition-colors hover:bg-surface/70 hover:text-foreground'
@@ -60,11 +67,11 @@ export function Navbar({ onNavigate, onOpenInteraction }) {
 
         <div className="flex items-center gap-2 sm:gap-3">
           <StatusBadge
-            tone="warning"
+            tone={syncPresentation.tone}
             dot
-            title="Static demonstration data. No live WebSocket feed is connected yet."
+            title={error || 'Match score synchronization status'}
           >
-            Preview data
+            {syncPresentation.label}
           </StatusBadge>
 
           <div className="flex items-center gap-2">
