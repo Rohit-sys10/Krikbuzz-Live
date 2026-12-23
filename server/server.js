@@ -2,7 +2,7 @@ import http from 'node:http'
 import { createApp } from './app.js'
 import { env } from './config/env.js'
 import { connectDatabase } from './config/db.js'
-import { assertTransactionSupport } from './services/match.service.js'
+import { assertTransactionSupport, initializeDemoMatch } from './services/match.service.js'
 import { simulator } from './services/simulator.service.js'
 
 const app = createApp()
@@ -16,7 +16,8 @@ let closing = false
 
 async function start() {
   database = await connectDatabase()
-  if (env.simulatorEnabled) await assertTransactionSupport()
+  await assertTransactionSupport()
+  await initializeDemoMatch()
   if (simulator.start()) {
     console.log(`[simulator] Automatic demo delivery loop enabled (${env.simulatorIntervalMs} ms interval).`)
   }

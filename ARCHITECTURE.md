@@ -1,8 +1,8 @@
 # Krikbuzz Live — Architecture
 
-This document describes the foundation architecture: how requests flow, how data is modelled,
-how authentication and authorization work, where the boundaries between real and static data sit,
-and how the mandatory future competition contracts fit in without rewrites.
+This document describes the implemented foundation and Module 2 architecture: request flow,
+database models, authentication/authorization, transactional scoring, simulator lifecycle, REST
+contracts and the remaining WebSocket/future-feature integration boundaries.
 
 ## 1. System overview
 
@@ -14,7 +14,7 @@ and how the mandatory future competition contracts fit in without rewrites.
 │  Zustand auth store          │ ─────► │  → controllers/ → services/    │
 │  Axios (Bearer interceptor)  │  /api  │  → models/ (Mongoose)          │
 │  Design-token UI components  │        │                                │
-│  demoMatch.js (static only)  │        └───────────────┬────────────────┘
+│  match API + static previews │        └───────────────┬────────────────┘
 └──────────────────────────────┘                        │
    Vite dev proxy: /api → :5000                ┌─────────▼─────────┐
    Production: VITE_API_BASE_URL               │  MongoDB Atlas    │
@@ -29,7 +29,7 @@ and how the mandatory future competition contracts fit in without rewrites.
   attachment point for the future `ws` WebSocket server.
 - In development, Vite proxies `/api` to `http://localhost:5000`, so the browser only talks to one
   origin. `CLIENT_URL` (comma-separated) governs CORS when the frontend is hosted separately.
-- Every future feature module follows the same layering as auth:
+- Match and future feature modules follow the same layering as auth:
   `routes/` (wiring) → `middleware/` (auth, validation) → `controllers/` (HTTP mapping) →
   `services/` (business logic) → `models/` (persistence).
 
@@ -44,7 +44,7 @@ and how the mandatory future competition contracts fit in without rewrites.
 | Body handling        | `app.js` (`express.json`)          | 10 kb limit; malformed JSON → `400 INVALID_JSON`                          |
 | Unknown routes       | `middleware/error.js` (`notFound`) | Structured `404 NOT_FOUND`                                                |
 | Errors               | `middleware/error.js`              | Maps HttpError, Mongoose validation/cast, duplicate key, body-parser      |
-| Validation           | `middleware/validate.js` + Zod     | Field-level `details[]` in error responses                                |
+| Validation           | `middleware/validate.js` + Zod     | Body/params/query validation; field-level `details[]`                      |
 | Graceful shutdown    | `server.js`                        | SIGINT/SIGTERM → stop accepting, drain simulator, disconnect DB (10 s force-exit guard) |
 
 ### Error contract
@@ -111,9 +111,8 @@ identifiers, a batting order and bowling-style metadata.
 
 `validators/match.validator.js` validates normalized public match IDs and non-negative integer
 `since` query values. `SIMULATOR_ENABLED`, `SIMULATOR_INTERVAL_MS` (default 2500) and
-`DEMO_MAX_OVERS` (default 5) are parsed in `config/env.js`; test mode always disables simulation.
-The automatic simulator is implemented by the service described below; match routes and WebSockets
-remain future work.
+`DEMO_MAX_OVERS` (default 5) are parsed in `config/env.js`; test mode always disables automatic
+simulation. The match REST routes are described in section 5; WebSockets remain future work.
 
 ### Cricket rules engine
 
@@ -141,13 +140,17 @@ using the previous `lastSeq`. The unique `{ matchId, seq }` index and bounded tr
 conflict retries protect concurrent callers. An aborted transaction leaves neither write committed;
 ambiguous commit outcomes are checked against persisted event/state before returning.
 
-`services/simulator.service.js` exports weighted `generateDeliveryOutcome` and an injectable
-`createSimulator` loop. One tick finishes before another is scheduled; the interval is capped at
-3000 ms. `server.js` starts it only after connecting to a transaction-capable MongoDB and drains it
-before disconnecting. A completed cycle resets current innings state, increments `cycle`, preserves
-`lastSeq` and leaves historical Ball documents intact. The backend currently supports one
-simulator-owning instance; there is no distributed lease or worker coordination. Automated tests
-disable the default simulator; transaction integration uses an in-memory replica set.
+`services/simulator.service.js` exports weighted `generateDeliveryOutcome`, an injectable
+`createSimulator` loop and `simulateOnce`. Automatic ticks and administrator-triggered deliveries
+share a per-process queue, load current state before generating outcomes, and persist through
+`processDelivery`. One automatic tick settles before the next is scheduled; the interval is capped
+at 3000 ms. On startup, `server.js` connects to MongoDB, verifies transaction capability,
+idempotently initializes/loads `demo`, then starts automatic ticks only when enabled. Graceful
+shutdown stops scheduling, drains queued/in-flight operations and closes the database. A completed
+cycle resets current innings state, increments `cycle`, preserves `lastSeq` and leaves historical
+Ball documents intact. The backend supports one simulator-owning instance; there is no distributed
+lease or worker coordination. Tests disable automatic scheduling; transaction integration uses an
+in-memory replica set.
 
 ### Prediction
 
@@ -167,7 +170,8 @@ Indexes:
 Index: `{ match: 1, createdAt: 1, _id: 1 }` for chronological retrieval.
 
 Models have no scoring hooks or external side effects. Cricket scoring is isolated in the pure
-rules engine; simulation, persistence orchestration and moderation remain in their future modules.
+rules engine; the match service owns transactional persistence and the simulator owns delivery
+scheduling. Moderation remains future work.
 
 ## 4. Authentication & authorization
 
@@ -200,10 +204,12 @@ authorize(...roles) : checks req.user.role server-side → 403 FORBIDDEN
 - **Administrators**: only `server/scripts/create-admin.js` can create them, and it refuses to
   overwrite an existing account. The admin login screen calls the same `/api/auth/login` with
   `expectedRole: "admin"`; the server checks the verified role, so a fan's valid credentials still
-  return `403`. The frontend never decides authorization: the dashboard's admin section and nav
-  item render from `user.role` for UX only — future admin endpoints must use `authorize('admin')`.
-- **Sanitization**: `passwordHash` is `select: false`, `toJSON` strips it, and every response uses
-  `toPublicProfile()` (no hash, no `__v`).
+  return `403`. The frontend never decides authorization: admin-only controls render from
+  `user.role` for UX only, while `POST /api/matches/:id/simulate` enforces
+  `authenticate` then `authorize('admin')`.
+- **Sanitization**: `passwordHash` is `select: false`, `toJSON` strips it, and authentication
+  responses use `toPublicProfile()` (no hash, no `__v`). Match controllers separately whitelist
+  scoreboard and event fields, excluding squads and MongoDB internals.
 - **Client session**: Zustand keeps `{ token, user, status }`; token/user mirror into
   `localStorage` (`krikbuzz.token`, `krikbuzz.user`). On load, `restoreSession()` calls
   `/api/auth/me` before protected routes render. `services/api.js` is the single choke point for
@@ -213,31 +219,37 @@ authorize(...roles) : checks req.user.role server-side → 403 FORBIDDEN
   token-based SPA + separate API and is documented in the README; production hardening should move
   to httpOnly `Secure` `SameSite` cookies plus CSRF protection.
 
-## 5. Future API compatibility
+## 5. Match REST contracts and future API compatibility
 
-Mandatory contracts are preserved by the current layering; nothing is stubbed or faked.
+The match endpoints use `routes/match.routes.js` → request validation/auth middleware →
+`controllers/match.controller.js` → existing match/simulator services. They do not duplicate
+scoring logic or access models directly from route handlers.
 
-| Planned contract                                   | Fits into                                                        |
-| -------------------------------------------------- | ---------------------------------------------------------------- |
-| `GET /api/matches`                                 | new `routes/match.routes.js` mounted on `apiRouter`               |
-| `GET /api/matches/:id/balls?since=sequence`        | `Ball` index `{ matchId, seq }`; returns deliveries with `seq > since` |
-| `POST /api/matches/:id/predictions`                | `authenticate`; unique prediction index enforces one per over; server-side lock by over state; exact 10/3/0 points |
-| `GET /api/matches/:id/leaderboard`                 | aggregation on `Prediction` index `{ match, cycle, points: -1 }`  |
-| `POST /api/matches/:id/chat`                       | `authenticate`; `ChatMessage` 280-char limit + chronological index; moderation status |
-| `POST /api/matches/:id/ask`                        | reads structured match data to answer; refuses unsupported data   |
-| `POST /api/matches/:id/simulate`                   | admin-only (`authorize('admin')`); drives Match/Ball state        |
-| `GET /ws?matchId=demo&since=sequence`              | `ws` server attached to exported `http.Server` in `server.js`; events `{ type: 'ball', seq, ... }`; `seq` strictly increasing across cycles; ≥1 ball every 3 s; continuous loop with new `cycle` |
+| Contract                                            | Status / behavior |
+| --------------------------------------------------- | ----------------- |
+| `GET /api/matches`                                  | Implemented; returns `{ matches: [...] }` scoreboard projections, including teams, innings, score, overs, run rate, current players, cycle and `lastSeq`. |
+| `GET /api/matches/:id/balls?since=sequence`         | Implemented; validates a non-negative safe integer (`0` by default), returns exact `{ balls: [...] }` with `seq > since` ascending and untruncated; unknown match → `404`. |
+| `POST /api/matches/:id/simulate`                   | Implemented; Bearer auth + database role check; one generated delivery through the serialized simulator and transactional match service; `200` with event/scoreboard/transition. |
+| `POST /api/matches/:id/predictions`                 | Future; `authenticate`, unique prediction index enforces one per over; server-side lock and 10/3/0 points. |
+| `GET /api/matches/:id/leaderboard`                  | Future; aggregation on the `Prediction` index `{ match, cycle, points: -1 }`. |
+| `POST /api/matches/:id/chat`                        | Future; authenticated, 280-character limit, moderation and rate limiting. |
+| `POST /api/matches/:id/ask`                         | Future; read verified stored match data and refuse unsupported questions. |
+| `GET /ws?matchId=demo&since=sequence`               | Module 3; attach to the exported `http.Server`, publish committed events with strictly increasing `seq` and replay after a client's cursor. |
 
-Shared conventions already in place: public match id `demo`, match `cycle`, monotonic `Ball.seq`
-across cycles, and the `type: "ball"` + integer `seq` event shape for future pushes.
+All successful response projections omit MongoDB `_id`/`__v`, squads, and unrelated database
+fields. `GET /api/matches/:id/balls` returns an empty list when nothing follows the cursor; history
+is retained across innings, process restarts and demo cycles. `Ball.seq` is strictly increasing
+across cycles, so the existing replay endpoint supplies the cursor-based synchronization primitive
+for Module 3. There is no current WebSocket implementation or one-second push guarantee.
 
 ## 6. Frontend architecture
 
 ```
 main.jsx → BrowserRouter → App.jsx
 App.jsx: restoreSession() once; routes:
+  /matches/:matchId → public MatchPage → matchApi → shared Axios instance
   /login, /signup, /admin/login → AuthPage(mode) → AuthLayout + AuthForm
-  /dashboard → ProtectedRoute → DashboardPage → DashboardLayout
+  /dashboard → ProtectedRoute → DashboardPage → DashboardLayout (static feature previews)
 ```
 
 - **AuthPage / AuthForm**: one component for three modes (`fan-login`, `fan-signup`,
@@ -253,6 +265,14 @@ App.jsx: restoreSession() once; routes:
 - **Axios** (`services/api.js`): base URL `VITE_API_BASE_URL || '/api'`, 15 s timeout, request
   interceptor adds `Authorization: Bearer <token>`, response interceptor calls the unauthorized
   handler on non-auth `401`s.
+- **Live match page** (`pages/MatchPage.jsx`): uses the existing Axios instance through
+  `services/matchApi.js`. It obtains a match snapshot, replays events after the observed `lastSeq`
+  (or a bounded recent-history cursor on first load), deduplicates by `matchId + seq`, and keeps
+  snapshots monotonic by `(cycle, lastSeq)`. Polls are self-scheduled only after requests settle,
+  aborted on unmount, and render at most 60 balls; server history is never truncated.
+- **Scoreboard/feed** (`components/LiveScoreboard.jsx`, `components/BallFeed.jsx`): display current
+  teams, score, overs, run rate, target, batter/bowler figures, recent outcomes and ball history.
+  Admins see a one-delivery control; the server remains the authorization boundary.
 - **DashboardPage** composes feature components only; it owns interaction state (active tab,
   collapsed) and section navigation:
   - Layout: CSS grid ≥1024px with explicit placements — status bar full width; left column
@@ -269,11 +289,11 @@ App.jsx: restoreSession() once; routes:
   `MatchStatusBar`, `MobileScoreBar`, `Scoreboard`, `PlayerStats`, `CurrentOver`, `CommentaryFeed`,
   `InteractionPanel`, `FanChat`, `AskMatch`, `PredictionCard`, `MiniLeaderboard`, `StatusBadge`,
   plus small shared pieces (`Logo`, `TeamBadge`, `SectionCard`, `AdminControls`).
-- **Demo data boundary**: every dashboard preview reads from `src/data/demoMatch.js`. Components
-  take data via imports today; when APIs land, pass the same shapes as props/store state from a
-  `matches` store/WebSocket hook. No visual component calls a fake API or simulates a successful
-  mutation: chat, Ask, prediction submit and "View Full Commentary" explicitly state that nothing
-  was submitted/implemented.
+- **Demo data boundary**: the protected dashboard's ancillary previews read from `src/data/demoMatch.js`; the public MatchPage uses persisted API state. Components
+  take preview data via imports; when future feature APIs land, pass their shapes as props/store
+  state. The live match page can replace REST polling with a WebSocket hook in Module 3. Chat, Ask,
+  prediction submit and "View Full Commentary" remain
+  explicitly labelled as unavailable previews.
 
 ## 7. Design system implementation
 
@@ -298,7 +318,9 @@ palette tokens are used; `line` is a derived border tint between `surface` and `
   unique window + buckets + defaults + indexes, ChatMessage length/trimming + chronological index),
   `live-match-foundation.test.js` (configuration, demo data and validators),
   `integration/match.service.test.js` (transactions, rollback, concurrency, restart/cycle behavior
-  and complete ordered replay), `unit/simulator.test.js` (weights, timer and lifecycle), and
+  and complete ordered replay), `integration/matches.test.js` (public match snapshots, replay
+  validation, admin authorization, persistence/score consistency and cycle continuity),
+  `unit/simulator.test.js` (weights, timer/lifecycle and manual/automatic serialization), and
   `tests/unit/cricket.engine.test.js` (scoring, extras, statistics, rotation, wickets, innings/results,
   invalid input and immutability).
 - Frontend verification: `npm run build`, plus manual/responsive browser checks at 360, 390, 768
@@ -325,8 +347,8 @@ palette tokens are used; `line` is a derived border tint between `surface` and `
 | Separate `app.js` and `server.js`, export `http.Server`    | Testable app without ports; WebSocket server can attach to the same server later     |
 | Hand-rolled `authenticate`/`authorize` middleware          | Minimal, explicit, easy to explain; avoids auth frameworks not requested             |
 | JWT in `localStorage`                                      | Simple across the Vite SPA and separate API during foundation phase; documented risk |
-| Zod schemas in `validators/` + shared `validateBody`       | Server-authoritative validation with field errors the UI already understands         |
+| Zod schemas in `validators/` + shared body/params/query validation | Server-authoritative validation with field errors the UI already understands |
 | Dev in-memory MongoDB fallback                             | Keeps the foundation runnable without Atlas credentials; production fails closed     |
-| Static `demoMatch.js` with explicit labels                 | Honest preview content; typed shapes make swapping to API/WS data a component-level change |
+| Static `demoMatch.js` only for deferred dashboard previews | Keeps unimplemented modules clearly labelled while `/matches/:matchId` shows API state |
 | Single dashboard page with section anchors                 | Matches this phase's scope; routes can be split when feature modules are built       |
 | Explicit grid placement + mobile `order-*`                 | 65/35 desktop and mobile priority ordering without duplicating markup                |

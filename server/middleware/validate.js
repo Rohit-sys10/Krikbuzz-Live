@@ -1,11 +1,11 @@
 import { HttpError } from '../utils/HttpError.js'
 
-export function validateBody(schema) {
+function validationMiddleware(schema, source, assign) {
   return (req, _res, next) => {
-    const result = schema.safeParse(req.body)
+    const result = schema.safeParse(req[source])
     if (!result.success) {
       const details = result.error.issues.map((issue) => ({
-        field: issue.path.join('.') || 'body',
+        field: issue.path.join('.') || source,
         message: issue.message,
       }))
       throw new HttpError(
@@ -15,7 +15,25 @@ export function validateBody(schema) {
         details,
       )
     }
-    req.body = result.data
+    assign(req, result.data)
     next()
   }
+}
+
+export function validateBody(schema) {
+  return validationMiddleware(schema, 'body', (req, value) => {
+    req.body = value
+  })
+}
+
+export function validateParams(schema) {
+  return validationMiddleware(schema, 'params', (req, value) => {
+    req.params = value
+  })
+}
+
+export function validateQuery(schema) {
+  return validationMiddleware(schema, 'query', (req, value) => {
+    req.validatedQuery = value
+  })
 }

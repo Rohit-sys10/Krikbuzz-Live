@@ -104,6 +104,8 @@ export function createSimulator({
   let stopping = false
   let timer = null
   let inFlight = null
+  let deliveryQueue = Promise.resolve()
+  const activeOperations = new Set()
 
   function schedule(delay) {
     if (!running || stopping || timer !== null) return
@@ -113,17 +115,43 @@ export function createSimulator({
     }, delay)
   }
 
-  async function executeTick() {
-    try {
-      let match = await loadMatch('demo')
-      if (!match) match = await initializeMatch()
-      if (match.status === 'completed') match = await advanceCycle('demo')
+  function simulateOnce(matchId = 'demo') {
+    if (stopping) {
+      return Promise.reject(new Error('The simulator is shutting down and cannot accept deliveries.'))
+    }
+
+    const operation = deliveryQueue.then(async () => {
+      if (stopping) {
+        throw new Error('The simulator is shutting down and cannot accept deliveries.')
+      }
+
+      let match = await loadMatch(matchId)
+      if (!match && matchId === 'demo') match = await initializeMatch()
+      if (!match) throw new Error(`Match "${matchId}" was not found.`)
+      if (match.status === 'completed') match = await advanceCycle(matchId)
       if (!match || match.status === 'completed') {
-        throw new Error('The demo match is not ready to accept a delivery.')
+        throw new Error(`Match "${matchId}" is not ready to accept a delivery.`)
       }
 
       const outcome = generateDeliveryOutcome(match, randomSource)
-      await deliver(match.matchId, outcome)
+      return deliver(match.matchId, outcome)
+    })
+
+    deliveryQueue = operation.then(
+      () => undefined,
+      () => undefined,
+    )
+    activeOperations.add(operation)
+    void operation.then(
+      () => activeOperations.delete(operation),
+      () => activeOperations.delete(operation),
+    )
+    return operation
+  }
+
+  async function executeTick() {
+    try {
+      await simulateOnce('demo')
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       logger.error?.(`[simulator] Delivery cycle failed: ${message}`, error)
@@ -162,6 +190,7 @@ export function createSimulator({
       clearTimeoutFn(timer)
       timer = null
     }
+    await Promise.allSettled([...activeOperations])
     const task = inFlight
     if (task !== null) await task
     stopping = false
@@ -170,11 +199,12 @@ export function createSimulator({
   return {
     start,
     stop,
+    simulateOnce,
     get isRunning() {
       return running
     },
     get isInFlight() {
-      return inFlight !== null
+      return inFlight !== null || activeOperations.size > 0
     },
   }
 }

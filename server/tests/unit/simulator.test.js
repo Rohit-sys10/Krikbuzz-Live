@@ -117,7 +117,7 @@ describe('automatic simulator lifecycle', () => {
     expect(timers.activeTimers()).toHaveLength(1)
     timers.fireNext()
     expect(simulator.isInFlight).toBe(true)
-    await Promise.resolve()
+    await new Promise((resolve) => setImmediate(resolve))
     expect(deliveries).toBe(1)
     expect(timers.activeTimers()).toHaveLength(0)
 
@@ -128,6 +128,66 @@ describe('automatic simulator lifecycle', () => {
     expect(simulator.isInFlight).toBe(false)
     expect(timers.activeTimers()).toHaveLength(0)
     expect(deliveries).toBe(1)
+  })
+
+  it('serializes administrator-triggered deliveries with the automatic loop', async () => {
+    const timers = fakeTimers()
+    let activeDeliveries = 0
+    let maxActiveDeliveries = 0
+    let resolveFirstDelivery
+    const firstDelivery = new Promise((resolve) => {
+      resolveFirstDelivery = resolve
+    })
+    let deliveryCount = 0
+    const simulator = createSimulator({
+      enabled: true,
+      intervalMs: 2500,
+      randomSource: () => 0,
+      loadMatch: async () => activeMatch,
+      deliver: async () => {
+        activeDeliveries += 1
+        maxActiveDeliveries = Math.max(maxActiveDeliveries, activeDeliveries)
+        deliveryCount += 1
+        if (deliveryCount === 1) await firstDelivery
+        activeDeliveries -= 1
+      },
+      setTimeoutFn: timers.setTimeoutFn,
+      clearTimeoutFn: timers.clearTimeoutFn,
+    })
+
+    simulator.start()
+    timers.fireNext()
+    await new Promise((resolve) => setImmediate(resolve))
+    const manualDelivery = simulator.simulateOnce()
+
+    expect(deliveryCount).toBe(1)
+    resolveFirstDelivery()
+    await manualDelivery
+    await new Promise((resolve) => setImmediate(resolve))
+
+    expect(deliveryCount).toBe(2)
+    expect(maxActiveDeliveries).toBe(1)
+    await simulator.stop()
+  })
+
+  it('allows a controlled delivery when automatic scheduling is disabled', async () => {
+    const timers = fakeTimers()
+    const deliver = vi.fn()
+    const simulator = createSimulator({
+      enabled: false,
+      intervalMs: 2500,
+      loadMatch: async () => activeMatch,
+      deliver,
+      setTimeoutFn: timers.setTimeoutFn,
+      clearTimeoutFn: timers.clearTimeoutFn,
+    })
+
+    await simulator.simulateOnce()
+
+    expect(simulator.start()).toBe(false)
+    expect(deliver).toHaveBeenCalledOnce()
+    expect(timers.activeTimers()).toHaveLength(0)
+    await simulator.stop()
   })
 
   it('logs a failed tick, continues scheduling and accounts for processing time', async () => {

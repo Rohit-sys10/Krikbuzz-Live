@@ -1,15 +1,14 @@
 # Krikbuzz Live
 
-A mobile-first real-time cricket match centre. This repository is the **foundation phase**: a
-production-shaped MERN setup with real MongoDB-backed authentication and a responsive dashboard
-skeleton that every upcoming feature module can plug into.
+A mobile-first real-time cricket match centre. The foundation and Module 2 live-match data,
+scoring, simulator, REST contracts and minimal public scoreboard are implemented on a
+production-shaped MERN stack.
 
-> **Foundation scope.** Real and working: Express API, MongoDB models, pure cricket rules engine,
-> transactional match service and single-instance automatic demo simulator, JWT auth, role checks,
-> admin provisioning script, fan/admin authentication UI and protected dashboard routing.
-> Visual preview only (clearly labelled static demo data): live scoreboard, commentary, prediction
-> panel, leaderboard, fan chat, Ask the Match and admin controls. Match HTTP routes, WebSocket
-> transport, prediction scoring, AI commentary, AI moderation and Q&A are **not** implemented yet.
+> **Implemented:** Express API, MongoDB models, pure cricket rules engine, transactional match
+> service, single-instance automatic demo simulator, match discovery/replay/admin simulation REST
+> endpoints, a public live scoreboard and ball feed, JWT auth, role checks and admin provisioning.
+> Prediction scoring, leaderboard, fan chat, Ask the Match, WebSockets and AI remain future work;
+> the protected dashboard's non-match feature panels are static previews.
 
 ## Tech stack
 
@@ -28,11 +27,11 @@ Deferred on purpose: `ws`, Gemini/Groq, Redis Pub/Sub.
 ├── client/                      # React (Vite) single-page app
 │   ├── public/images/           # Stadium visual for the auth screen
 │   ├── src/
-│   │   ├── components/          # Navbar, AuthForm, ProtectedRoute, Scoreboard, FanChat, ...
+│   │   ├── components/          # LiveScoreboard, BallFeed, AuthForm, static feature previews, ...
 │   │   ├── data/demoMatch.js    # STATIC demonstration data (single source for previews)
 │   │   ├── layouts/             # AuthLayout (split screen), DashboardLayout
-│   │   ├── pages/               # AuthPage (3 modes), DashboardPage
-│   │   ├── services/            # Axios instance + auth API calls
+│   │   ├── pages/               # MatchPage, AuthPage (3 modes), DashboardPage
+│   │   ├── services/            # Shared Axios instance + auth/match API calls
 │   │   ├── stores/              # Zustand auth store (token, user, session restore)
 │   │   ├── utils/               # Formatting, API error parsing, form validation
 │   │   ├── App.jsx              # Routes + protected route wiring
@@ -43,14 +42,14 @@ Deferred on purpose: `ws`, Gemini/Groq, Redis Pub/Sub.
 │   └── package.json
 ├── server/                      # Express API and match services (ES modules)
 │   ├── config/                  # env validation (Zod), MongoDB connection
-│   ├── controllers/             # HTTP handlers (auth)
+│   ├── controllers/             # Thin HTTP handlers (auth, matches)
 │   ├── engines/                 # Pure cricket state transitions
 │   ├── middleware/              # authenticate/authorize, Zod body validation, error handling
 │   ├── models/                  # User, Match, Ball, Prediction, ChatMessage
-│   ├── routes/                  # /api router + auth routes
+│   ├── routes/                  # /api router + auth and match routes
 │   ├── scripts/create-admin.js  # Backend-only administrator provisioning
-│   ├── services/                # Auth business logic
-│   ├── tests/                   # Vitest + Supertest suites, including engine unit tests
+│   ├── services/                # Auth, transactional match and simulator services
+│   ├── tests/                   # Vitest + Supertest suites, including match API integration tests
 │   ├── utils/                   # JWT, bcrypt, HttpError, cricket calculations
 │   ├── validators/              # Zod request schemas
 │   ├── app.js                   # Express app factory (no listening)
@@ -107,7 +106,9 @@ npm install
 npm run dev                 # http://localhost:5173
 ```
 
-Open `http://localhost:5173`, create a fan account at `/signup`, and you land on the dashboard.
+Open `http://localhost:5173` for the public demo match. Create a fan account at `/signup` to use
+the protected preview dashboard. Administrators can sign in at `/admin/login` and use the match
+page's one-delivery control.
 Vite proxies `/api` to `http://localhost:5000`, so no CORS setup is needed in development.
 
 ### 4. Create an administrator
@@ -137,9 +138,9 @@ of uploading a local `.env`: Railway receives backend variables (`PORT`, `NODE_E
 | `JWT_SECRET` | Backend-only signing secret (at least 32 characters); required in production. |
 | `JWT_EXPIRES_IN` | Token lifetime; defaults to `7d`. |
 | `CLIENT_URL` | Comma-separated allowed browser origins; defaults to `http://localhost:5173`. |
-| `SIMULATOR_ENABLED` | Enables the future simulator outside test mode; defaults to `true`. |
-| `SIMULATOR_INTERVAL_MS` | Simulator interval from 1–3000 ms; defaults to `2500`. |
-| `DEMO_MAX_OVERS` | Default over limit for the automatic demo match; defaults to `5`. |
+| `SIMULATOR_ENABLED` | Enables automatic demo deliveries outside test mode; defaults to `true`. Admin-triggered delivery remains available when this is `false`. |
+| `SIMULATOR_INTERVAL_MS` | Automatic simulator target interval from 1–3000 ms; defaults to `2500`. |
+| `DEMO_MAX_OVERS` | Legal-ball limit is six times this per-innings over count; defaults to `5`. |
 | `VITE_API_BASE_URL` | Public browser API base URL; defaults to `/api` for the local Vite proxy. |
 | `API_PROXY_TARGET` | Optional Vite development proxy target; defaults to `http://localhost:5000`. |
 | `ADMIN_NAME`, `ADMIN_EMAIL`, `ADMIN_PASSWORD` | One-time inputs for `npm run create-admin`; supply through the command environment, not frontend variables. |
@@ -147,8 +148,12 @@ of uploading a local `.env`: Railway receives backend variables (`PORT`, `NODE_E
 In development, an ephemeral JWT secret is generated if `JWT_SECRET` is empty or missing, so
 sessions reset whenever the backend restarts. Production refuses to start without both
 `MONGODB_URI` and `JWT_SECRET`. Vite only exposes names beginning with `VITE_`; keep all credentials
-and other backend settings server-side. Test mode forces `SIMULATOR_ENABLED` off. These settings
-configure the forthcoming simulator but do not start one in this phase.
+and other backend settings server-side. Test mode forces automatic simulation off. The server
+connects to MongoDB, verifies transaction support, idempotently initializes the `demo` match, and
+then starts the automatic loop when enabled. Each tick waits for the previous operation and targets
+one delivery per configured interval. Admin-triggered deliveries use the same serialized simulator
+entry point and transactional match service. Graceful shutdown drains in-flight simulation before
+closing the database.
 
 ## API reference (implemented)
 
@@ -184,6 +189,52 @@ Wrong credentials always return the same `401 INVALID_CREDENTIALS` message.
 Requires `Authorization: Bearer <token>`. `200` → `{ "user": { "id", "name", "email", "role" } }`.
 `401 INVALID_TOKEN` for malformed or expired tokens.
 
+### `GET /api/matches`
+
+Publicly lists match snapshots:
+
+```json
+{
+  "matches": [{
+    "matchId": "demo", "cycle": 1, "status": "live", "innings": 1,
+    "teams": [
+      { "id": "north-stars", "name": "North Stars", "shortName": "NS" },
+      { "id": "coastal-comets", "name": "Coastal Comets", "shortName": "CC" }
+    ],
+    "battingTeam": "north-stars", "bowlingTeam": "coastal-comets",
+    "runs": 42, "wickets": 2, "legalBalls": 31, "overs": "5.1",
+    "runRate": 8.13, "lastSeq": 34, "maxOvers": 20,
+    "striker": { "id": "…", "name": "…" },
+    "nonStriker": { "id": "…", "name": "…" },
+    "bowler": { "id": "…", "name": "…" }, "target": null
+  }]
+}
+```
+
+The public projection contains only scoreboard fields; it omits MongoDB internals and team squad
+rosters.
+
+### `GET /api/matches/:id/balls?since=<seq>`
+
+Public replay validates `since` as a non-negative safe integer (default `0`) and returns every
+matching event after that sequence, ascending, with no server-side truncation:
+
+```json
+{ "balls": [{ "matchId": "demo", "seq": 35, "cycle": 1, "innings": 1,
+  "over": 6, "deliveryInOver": 2, "batRuns": 1, "extras": 0, "totalRuns": 1,
+  "isLegal": true, "isWicket": false, "scoreAfter": { "runs": 43, "wickets": 2, "legalBalls": 32 } }] }
+```
+
+An empty replay is `{ "balls": [] }`; unknown matches return `404 MATCH_NOT_FOUND`, and invalid
+query values return `400 VALIDATION_ERROR`.
+
+### `POST /api/matches/:id/simulate`
+
+Requires `Authorization: Bearer <token>` for a database-verified administrator. Unauthenticated
+requests receive `401`, fans receive `403`, and unknown matches receive `404`. A successful `200`
+returns `{ "event", "scoreboard", "transition" }`. The generated outcome is committed through the
+same transaction path as the automatic simulator; requests are serialized with automatic ticks.
+
 ## Frontend routes
 
 | Route         | Access                                | Purpose                                     |
@@ -191,8 +242,10 @@ Requires `Authorization: Bearer <token>`. `200` → `{ "user": { "id", "name", "
 | `/login`      | public                                | Fan login                                   |
 | `/signup`     | public                                | Fan signup                                  |
 | `/admin/login`| public (requires an admin account)    | Administrator login                         |
-| `/dashboard`  | authenticated fans and administrators | Main dashboard with all feature previews   |
-| `/` and `*`   | redirect                              | Redirect to `/dashboard` (then `/login`)    |
+| `/matches/:matchId` | public                            | Live scoreboard, recent ball feed and match discovery |
+| `/matches`    | public                                | Redirect to `/matches/demo`                  |
+| `/dashboard`  | authenticated fans and administrators | Static previews for future modules         |
+| `/` and `*`   | redirect                              | Redirect to `/matches/demo`                  |
 
 ### Dashboard sections
 
@@ -227,7 +280,7 @@ All score numerals use `tabular-nums`.
 ## Testing and build checks
 
 ```bash
-cd server && npm test       # Vitest + Supertest, 84 tests
+cd server && npm test       # Vitest + Supertest, 98 tests
 cd client && npm run build  # Vite production build
 ```
 
@@ -241,15 +294,18 @@ fan/admin middleware restrictions, and database uniqueness constraints/indexes f
 configuration, fictional team integrity and match-id/since validators. Pure cricket engine tests
 cover scoring, extras, statistics, over/innings transitions, wickets, results and immutability.
 Match-service integration tests cover transactions, rollback, concurrency, restart recovery, cycle
-transitions and untruncated ordered replay; simulator unit tests cover weights and lifecycle.
+transitions and untruncated ordered replay; match API integration tests cover public projections,
+replay validation, authorization, delivery persistence and cycle continuity; simulator unit tests
+cover weights, lifecycle and serialization of manual/automatic deliveries. The client package has
+no lint or test script configured; its production build is the available automated check.
 
 ## Demo data vs. real data
 
-`client/src/data/demoMatch.js` is the **only** source of match, commentary, leaderboard, chat and
-Q&A content on the dashboard. Everything from it is static and labelled as such in the UI
-("Demo Match", "Preview data", "Sample data", "Sample standings", "Static preview"). Nothing in
-the UI reports a connected WebSocket, live fan counts, live AI output, or a successful prediction,
-chat or Q&A submission. All authentication data is real and stored in MongoDB.
+`/matches/demo` reads match snapshots and ball history from the API; match state and deliveries are
+persisted in MongoDB. The separate protected dashboard's scorecard/interaction/leaderboard feature
+previews still use `client/src/data/demoMatch.js`. The browser polls the public match API every
+2.5 seconds, renders at most 60 deliveries, and does not imply a WebSocket connection. Predictions,
+chat, Q&A and AI remain unimplemented.
 
 ## Authentication storage trade-off
 
@@ -264,33 +320,34 @@ CSRF strategy; the `services/api.js` boundary is the single place to change.
 ## Intentionally deferred
 
 - Additional simulator owners / distributed coordination (one simulator-owning backend instance only)
-- Admin-triggered match-control routes and delivery scheduling controls
 - WebSocket endpoint `/ws?matchId=demo&since=sequence` (`type: "ball"` events with increasing `seq`)
-- `GET /api/matches`, `GET /api/matches/:id/balls?since=sequence`
+- Admin controls beyond simulating one delivery per request
 - Prediction submission, server-side locking and scoring (10 / 3 / 0 points)
 - Leaderboard API and full-page table
 - Fan chat persistence, AI moderation and rate limiting
 - Ask the Match AI answers (verified match data vs. unsupported questions)
 - AI commentary generation workers and full commentary page
-- Dedicated SPA routes per feature, refresh tokens, auth rate limiting, password reset
+- Refresh tokens, auth rate limiting, password reset
 
 ## Known limitations
 
 - Development without `MONGODB_URI` uses a throwaway in-memory database; restart resets accounts.
-- The live scoreboard is a hand-authored coherent snapshot (T20 chase), not derived from recorded
-  deliveries yet. When the simulator lands, totals should be derived from `Ball` documents.
+- The protected `/dashboard` remains a static feature preview; the public `/matches/:matchId` page
+  is the live, API-backed match centre.
+- Polling is temporary until Module 3 WebSocket delivery. Only one simulator-owning backend is
+  supported; deployment must not run multiple automatic simulator instances for the same database.
 - No refresh-token rotation; when the JWT expires the fan signs in again.
 - Auth endpoints have validation but no rate limiting yet.
-- The dashboard's admin section is an honest placeholder; it exposes no match controls.
+- The protected dashboard's admin section remains a placeholder; the public match page exposes
+  one controlled delivery per request to administrators.
 
 ## Suggested next module
 
-**Match API + Live Ball Feed**: expose `GET /api/matches` and
-`GET /api/matches/:id/balls?since=sequence`, then attach the WebSocket server to the exported HTTP
-server in `server.js`. Reuse the transactional service and `applyDelivery` engine rather than
-reimplementing match state transitions. Replace `demoMatch` reads in `Scoreboard`, `CurrentOver`, `CommentaryFeed`
-and `MatchStatusBar` with a store fed by those endpoints — the component contracts already accept
-the same shapes.
+**Module 3 — WebSocket/replay integration**: attach the WebSocket server to the exported HTTP
+server in `server.js`, replay from each client's last `seq` using the existing
+`GET /api/matches/:id/balls?since=sequence` contract, and publish committed Ball events only after
+the match transaction succeeds. Keep the REST scoreboard snapshot as the initial synchronization
+source and retain polling as a fallback only if the next module requires it.
 
-See [ARCHITECTURE.md](./ARCHITECTURE.md) for data model conventions, auth design and the full
-future-contract mapping.
+See [ARCHITECTURE.md](./ARCHITECTURE.md) for data model conventions, auth design, request flow and
+the Module 3 integration boundary.

@@ -1,0 +1,111 @@
+import { getMatchById, listBallsAfter, listMatches } from '../services/match.service.js'
+import { simulator } from '../services/simulator.service.js'
+import { calculateRunRate, formatOvers } from '../utils/cricket.utils.js'
+import { HttpError } from '../utils/HttpError.js'
+
+function publicPlayerStats(stats = []) {
+  return stats.map(({ playerId, batting, bowling }) => ({
+    playerId,
+    batting: {
+      runs: batting.runs,
+      balls: batting.balls,
+      fours: batting.fours,
+      sixes: batting.sixes,
+    },
+    bowling: {
+      legalBalls: bowling.legalBalls,
+      runs: bowling.runs,
+      wickets: bowling.wickets,
+    },
+  }))
+}
+
+function publicMatch(match) {
+  return {
+    matchId: match.matchId,
+    cycle: match.cycle,
+    teams: match.teams.map(({ id, name, shortName }) => ({ id, name, shortName })),
+    format: match.format,
+    status: match.status,
+    innings: match.innings,
+    battingTeam: match.battingTeam,
+    bowlingTeam: match.bowlingTeam,
+    runs: match.runs,
+    wickets: match.wickets,
+    legalBalls: match.legalBalls,
+    overs: formatOvers(match.legalBalls),
+    runRate: calculateRunRate(match.runs, match.legalBalls),
+    lastSeq: match.lastSeq,
+    maxOvers: match.maxOvers,
+    striker: match.striker,
+    nonStriker: match.nonStriker,
+    bowler: match.bowler,
+    freeHit: match.freeHit,
+    target: match.target,
+    playerStats: publicPlayerStats(match.playerStats),
+    inningsHistory: match.inningsHistory.map(
+      ({ innings, battingTeam, bowlingTeam, runs, wickets, legalBalls, target }) => ({
+        innings,
+        battingTeam,
+        bowlingTeam,
+        runs,
+        wickets,
+        legalBalls,
+        overs: formatOvers(legalBalls),
+        target,
+      }),
+    ),
+    result: match.result,
+  }
+}
+
+function publicBall(ball) {
+  return {
+    matchId: ball.matchId,
+    seq: ball.seq,
+    cycle: ball.cycle,
+    innings: ball.innings,
+    over: ball.over,
+    deliveryInOver: ball.deliveryInOver,
+    batRuns: ball.batRuns,
+    extras: ball.extras,
+    extraType: ball.extraType,
+    totalRuns: ball.totalRuns,
+    isWicket: ball.isWicket,
+    dismissalType: ball.dismissalType,
+    isLegal: ball.isLegal,
+    batter: ball.batter,
+    bowler: ball.bowler,
+    scoreAfter: ball.scoreAfter,
+    commentary: ball.commentary,
+  }
+}
+
+export async function getMatches(_req, res) {
+  const matches = await listMatches()
+  res.json({ matches: matches.map(publicMatch) })
+}
+
+export async function getMatchBalls(req, res) {
+  const match = await getMatchById(req.params.id)
+  if (!match) {
+    throw new HttpError(404, 'MATCH_NOT_FOUND', 'The requested match was not found.')
+  }
+
+  const balls = await listBallsAfter(match.matchId, req.validatedQuery.since)
+  res.json({ balls: balls.map(publicBall) })
+}
+
+export async function simulateMatch(req, res) {
+  const match = await getMatchById(req.params.id)
+  if (!match) {
+    throw new HttpError(404, 'MATCH_NOT_FOUND', 'The requested match was not found.')
+  }
+
+  const result = await simulator.simulateOnce(match.matchId)
+  res.json({
+    event: publicBall(result.event),
+    scoreboard: publicMatch(result.state),
+    transition: result.transition,
+  })
+}
