@@ -27,7 +27,7 @@ async function makeUser(email = 'fan@example.com') {
 
 async function makeMatch() {
   return Match.create({
-    publicId: 'demo',
+    matchId: 'demo',
     teams: [
       {
         id: 'cts',
@@ -44,15 +44,15 @@ async function makeMatch() {
 
 function makeBall(match, overrides = {}) {
   return Ball.create({
-    match: match._id,
+    matchId: match.matchId,
     cycle: 1,
-    sequence: 1,
+    seq: 1,
     innings: 2,
     over: 1,
-    delivery: 1,
+    deliveryInOver: 1,
     batter: { id: 'p1', name: 'A. Rathore' },
     bowler: { id: 'p9', name: 'L. Frost' },
-    runs: 1,
+    batRuns: 1,
     extras: 0,
     totalRuns: 1,
     isLegal: true,
@@ -79,15 +79,17 @@ describe('User model', () => {
 describe('Match model', () => {
   it('requires two teams and applies sensible defaults', async () => {
     const match = await makeMatch()
-    expect(match.publicId).toBe('demo')
+    expect(match.matchId).toBe('demo')
     expect(match.cycle).toBe(1)
     expect(match.runs).toBe(0)
-    expect(match.latestSequence).toBe(0)
+    expect(match.lastSeq).toBe(0)
+    expect(match.maxOvers).toBe(5)
+    expect(match.freeHit).toBe(false)
     expect(match.teams[0].players[0].name).toBe('A. Rathore')
 
     await expect(
       Match.create({
-        publicId: 'solo',
+        matchId: 'solo',
         teams: [{ id: 'x', name: 'Only Team', shortName: 'ONE' }],
         format: 'T20',
       }),
@@ -98,34 +100,52 @@ describe('Match model', () => {
     await makeMatch()
     await expect(makeMatch()).rejects.toMatchObject({ code: 11000 })
   })
+
+  it('rejects invalid score integers and unsupported formats', async () => {
+    await expect(makeMatch().then((match) => {
+      match.runs = 1.5
+      return match.save()
+    })).rejects.toThrow(/safe integer/)
+
+    await expect(
+      Match.create({
+        matchId: 'invalid-format',
+        teams: [
+          { id: 'x', name: 'Team X', shortName: 'X' },
+          { id: 'y', name: 'Team Y', shortName: 'Y' },
+        ],
+        format: 'T100',
+      }),
+    ).rejects.toThrow(/format/)
+  })
 })
 
 describe('Ball model', () => {
-  it('enforces unique (match, sequence) and supports deliveries-after queries', async () => {
+  it('enforces unique (matchId, seq) and supports deliveries-after queries', async () => {
     const match = await makeMatch()
-    await makeBall(match, { sequence: 1, delivery: 1 })
-    await makeBall(match, { sequence: 2, delivery: 2, totalRuns: 4, runs: 4 })
-    await makeBall(match, { sequence: 3, delivery: 3, totalRuns: 0, runs: 0 })
+    await makeBall(match, { seq: 1, deliveryInOver: 1 })
+    await makeBall(match, { seq: 2, deliveryInOver: 2, totalRuns: 4, batRuns: 4 })
+    await makeBall(match, { seq: 3, deliveryInOver: 3, totalRuns: 0, batRuns: 0 })
 
-    await expect(makeBall(match, { sequence: 2, delivery: 4 })).rejects.toMatchObject({
+    await expect(makeBall(match, { seq: 2, deliveryInOver: 4 })).rejects.toMatchObject({
       code: 11000,
     })
 
-    const after = await Ball.find({ match: match._id, sequence: { $gt: 1 } }).sort({
-      sequence: 1,
+    const after = await Ball.find({ matchId: match.matchId, seq: { $gt: 1 } }).sort({
+      seq: 1,
     })
-    expect(after.map((ball) => ball.sequence)).toEqual([2, 3])
+    expect(after.map((ball) => ball.seq)).toEqual([2, 3])
   })
 
   it('has the required indexes', async () => {
     const indexes = await Ball.collection.indexes()
 
     const unique = indexes.find(
-      (index) => index.key.match === 1 && index.key.sequence === 1 && index.unique,
+      (index) => index.key.matchId === 1 && index.key.seq === 1 && index.unique,
     )
     const overLookup = indexes.find(
       (index) =>
-        index.key.match === 1 &&
+        index.key.matchId === 1 &&
         index.key.cycle === 1 &&
         index.key.innings === 1 &&
         index.key.over === 1,
@@ -138,6 +158,19 @@ describe('Ball model', () => {
   it('rejects an invalid extra type', async () => {
     const match = await makeMatch()
     await expect(makeBall(match, { extraType: 'penalty' })).rejects.toThrow(/extraType/)
+  })
+
+  it('rejects unsupported delivery combinations and fractional values', async () => {
+    const match = await makeMatch()
+    await expect(
+      makeBall(match, { extraType: 'wide', extras: 1, totalRuns: 3, isLegal: false }),
+    ).rejects.toThrow(/totalRuns/)
+    await expect(
+      makeBall(match, { isWicket: true }),
+    ).rejects.toThrow(/dismissalType/)
+    await expect(
+      makeBall(match, { seq: 1.5 }),
+    ).rejects.toThrow(/safe integer/)
   })
 })
 

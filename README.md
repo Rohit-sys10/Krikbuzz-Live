@@ -133,6 +133,9 @@ of uploading a local `.env`: Railway receives backend variables (`PORT`, `NODE_E
 | `JWT_SECRET` | Backend-only signing secret (at least 32 characters); required in production. |
 | `JWT_EXPIRES_IN` | Token lifetime; defaults to `7d`. |
 | `CLIENT_URL` | Comma-separated allowed browser origins; defaults to `http://localhost:5173`. |
+| `SIMULATOR_ENABLED` | Enables the future simulator outside test mode; defaults to `true`. |
+| `SIMULATOR_INTERVAL_MS` | Configured simulator interval in milliseconds; defaults to `2500`. |
+| `DEMO_MAX_OVERS` | Default over limit for the automatic demo match; defaults to `5`. |
 | `VITE_API_BASE_URL` | Public browser API base URL; defaults to `/api` for the local Vite proxy. |
 | `API_PROXY_TARGET` | Optional Vite development proxy target; defaults to `http://localhost:5000`. |
 | `ADMIN_NAME`, `ADMIN_EMAIL`, `ADMIN_PASSWORD` | One-time inputs for `npm run create-admin`; supply through the command environment, not frontend variables. |
@@ -140,7 +143,8 @@ of uploading a local `.env`: Railway receives backend variables (`PORT`, `NODE_E
 In development, an ephemeral JWT secret is generated if `JWT_SECRET` is empty or missing, so
 sessions reset whenever the backend restarts. Production refuses to start without both
 `MONGODB_URI` and `JWT_SECRET`. Vite only exposes names beginning with `VITE_`; keep all credentials
-and other backend settings server-side.
+and other backend settings server-side. Test mode forces `SIMULATOR_ENABLED` off. These settings
+configure the forthcoming simulator but do not start one in this phase.
 
 ## API reference (implemented)
 
@@ -219,7 +223,7 @@ All score numerals use `tabular-nums`.
 ## Testing and build checks
 
 ```bash
-cd server && npm test       # Vitest + Supertest, 40 tests
+cd server && npm test       # Vitest + Supertest, 47 tests
 cd client && npm run build  # Vite production build
 ```
 
@@ -228,7 +232,8 @@ never reads `MONGODB_URI` from the environment, so it cannot touch a real databa
 exact health response, registration validation, duplicate/normalized email, password hashing and
 hash exclusion, login success/failure, admin role-gated login, missing/invalid/expired JWTs,
 fan/admin middleware restrictions, and database uniqueness constraints/indexes for `User`, `Match`,
-`Ball`, `Prediction` and `ChatMessage`.
+`Ball`, `Prediction` and `ChatMessage`. The live-match foundation suite checks simulator
+configuration, fictional team integrity and match-id/since validators.
 
 ## Demo data vs. real data
 

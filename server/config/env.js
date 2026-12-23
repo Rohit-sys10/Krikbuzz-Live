@@ -11,7 +11,7 @@ export const repoRoot = path.resolve(serverRoot, '..')
 dotenv.config({ path: path.join(repoRoot, '.env'), quiet: true })
 dotenv.config({ path: path.join(repoRoot, '.env.development.local'), quiet: true })
 
-const envSchema = z
+export const envSchema = z
   .object({
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
     PORT: z.coerce.number().int().min(1).max(65535).default(5000),
@@ -25,6 +25,9 @@ const envSchema = z
     ),
     JWT_EXPIRES_IN: z.string().trim().min(1).default('7d'),
     CLIENT_URL: z.string().trim().min(1).default('http://localhost:5173'),
+    SIMULATOR_ENABLED: z.enum(['true', 'false']).default('true').transform((value) => value === 'true'),
+    SIMULATOR_INTERVAL_MS: z.coerce.number().int().min(1).max(60000).default(2500),
+    DEMO_MAX_OVERS: z.coerce.number().int().min(1).max(100).default(5),
   })
   .superRefine((value, ctx) => {
     if (value.NODE_ENV !== 'production') return
@@ -77,4 +80,7 @@ export const env = Object.freeze({
   clientUrls: data.CLIENT_URL.split(',')
     .map((origin) => origin.trim().replace(/\/+$/, ''))
     .filter(Boolean),
+  simulatorEnabled: data.NODE_ENV !== 'test' && data.SIMULATOR_ENABLED,
+  simulatorIntervalMs: data.SIMULATOR_INTERVAL_MS,
+  demoMaxOvers: data.DEMO_MAX_OVERS,
 })

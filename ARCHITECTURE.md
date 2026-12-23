@@ -37,7 +37,7 @@ and how the mandatory future competition contracts fit in without rewrites.
 
 | Concern              | Where                              | Notes                                                                    |
 | -------------------- | ---------------------------------- | ------------------------------------------------------------------------ |
-| Environment          | `config/env.js`                    | Zod-validated; production requires `MONGODB_URI` + `JWT_SECRET` (≥32)     |
+| Environment          | `config/env.js`                    | Zod-validated; production requires `MONGODB_URI` + `JWT_SECRET` (≥32); simulator settings are validated and disabled in tests |
 | Database             | `config/db.js`                     | Atlas URI when set; temporary in-memory MongoDB in non-production only   |
 | Security headers     | `app.js` (`helmet`)                | `x-powered-by` disabled                                                   |
 | CORS                 | `app.js` (`cors`)                  | Allowed origins from `CLIENT_URL`, `Authorization` header allowed          |
@@ -64,11 +64,11 @@ All models live in `server/models/` and use `timestamps: true`.
 ### Conventions
 
 - **Match cycle (`cycle`)**: starts at 1 and increments each time the simulator restarts the demo
-  match. `Ball.sequence` keeps increasing across cycles; `Match.latestSequence` caches the highest
+  match. `Ball.seq` keeps increasing across cycles; `Match.lastSeq` caches the highest
   issued sequence.
-- **Over numbering**: `over` is 1-based as shown on a scorecard; `delivery` is the 1-based position
+- **Over numbering**: `over` is 1-based as shown on a scorecard; `deliveryInOver` is the 1-based position
   within the over and includes illegal deliveries, while `Match.legalBalls` counts legal balls only.
-- **Public match id**: the demo match uses `publicId: "demo"`; APIs and the future WebSocket refer
+- **Public match id**: the demo match uses `matchId: "demo"`; APIs and the future WebSocket refer
   to it by this value, not by Mongo `_id`.
 
 ### User
@@ -79,22 +79,37 @@ returns `{ id, name, email, role }` — the only user shape ever sent to clients
 
 ### Match
 
-`publicId` (unique), `cycle`, `teams` (exactly two: `id`, `name`, `shortName`, `players[]` with
-`id`, `name`, `role`), `format`, `status` (`upcoming | live | completed`), `currentInnings`,
-`battingTeamId`, `bowlingTeamId`, `runs`, `wickets`, `legalBalls`, `latestSequence`.
-Index: `publicId` unique, `status`.
+`matchId` (unique; `demo` is reserved for the automatic match), `cycle`, `teams` (exactly two:
+`id`, `name`, `shortName`, `players[]` with stable `id`, `name`, `role`, optional batting order and
+bowling style), `format`, `status` (`upcoming | live | completed`), `innings`, `battingTeam`,
+`bowlingTeam`, `runs`, `wickets`, `legalBalls`, `lastSeq`, `maxOvers`, `striker`, `nonStriker`,
+`bowler`, `freeHit`, `target`, `playerStats`, `inningsHistory` and `result`. Integer score and
+configuration values are validated as safe integers. Indexes: `matchId` unique, `status`.
 
 ### Ball
 
-`match` (ref), `cycle`, `sequence`, `innings`, `over`, `delivery`, `batter {id,name}`,
-`bowler {id,name}`, `runs` (batter runs), `extras`, `extraType` (`wide | no-ball | bye | leg-bye`),
-`totalRuns`, `isLegal`, `wicket { type, batter, fielder? }`, `scoreAfter { runs, wickets, legalBalls }`,
-`commentary`, `commentaryStatus` (`pending | ready | failed`).
+`matchId` (public match identifier), `seq`, `cycle`, `innings`, `over`, `deliveryInOver`,
+`batRuns`, `extras`, `extraType` (`wide | no-ball | bye | leg-bye`), `totalRuns`, `isWicket`,
+`dismissalType`, `isLegal`, `batter {id,name}`, `bowler {id,name}`,
+`scoreAfter { runs, wickets, legalBalls }`, nullable `commentary`, timestamps. Supported outcomes,
+extras arithmetic, legality and wicket/dismissal consistency are validated.
 
 Indexes:
-- `{ match: 1, sequence: 1 }` **unique** — one delivery per sequence; also serves
-  `GET /api/matches/:id/balls?since=sequence` (`sequence: { $gt: since }`).
-- `{ match: 1, cycle: 1, innings: 1, over: 1 }` — per-over delivery listings.
+- `{ matchId: 1, seq: 1 }` **unique** — one delivery per sequence; also serves
+  `GET /api/matches/:id/balls?since=sequence` (`seq: { $gt: since }`).
+- `{ matchId: 1, cycle: 1, innings: 1, over: 1, seq: 1 }` — per-over delivery listings.
+
+### Demo teams
+
+`server/data/demoTeams.js` contains two fictional, API-independent teams. Each has 11 stable player
+identifiers, a batting order and bowling-style metadata.
+
+### Match validators and configuration
+
+`validators/match.validator.js` validates normalized public match IDs and non-negative integer
+`since` query values. `SIMULATOR_ENABLED`, `SIMULATOR_INTERVAL_MS` (default 2500) and
+`DEMO_MAX_OVERS` (default 5) are parsed in `config/env.js`; test mode always disables simulation.
+These settings and schemas do not implement a simulator, route or WebSocket.
 
 ### Prediction
 
@@ -167,7 +182,7 @@ Mandatory contracts are preserved by the current layering; nothing is stubbed or
 | Planned contract                                   | Fits into                                                        |
 | -------------------------------------------------- | ---------------------------------------------------------------- |
 | `GET /api/matches`                                 | new `routes/match.routes.js` mounted on `apiRouter`               |
-| `GET /api/matches/:id/balls?since=sequence`        | `Ball` index `{ match, sequence }`; returns deliveries with `sequence > since` |
+| `GET /api/matches/:id/balls?since=sequence`        | `Ball` index `{ matchId, seq }`; returns deliveries with `seq > since` |
 | `POST /api/matches/:id/predictions`                | `authenticate`; unique prediction index enforces one per over; server-side lock by over state; exact 10/3/0 points |
 | `GET /api/matches/:id/leaderboard`                 | aggregation on `Prediction` index `{ match, cycle, points: -1 }`  |
 | `POST /api/matches/:id/chat`                       | `authenticate`; `ChatMessage` 280-char limit + chronological index; moderation status |
@@ -175,7 +190,7 @@ Mandatory contracts are preserved by the current layering; nothing is stubbed or
 | `POST /api/matches/:id/simulate`                   | admin-only (`authorize('admin')`); drives Match/Ball state        |
 | `GET /ws?matchId=demo&since=sequence`              | `ws` server attached to exported `http.Server` in `server.js`; events `{ type: 'ball', seq, ... }`; `seq` strictly increasing across cycles; ≥1 ball every 3 s; continuous loop with new `cycle` |
 
-Shared conventions already in place: public match id `demo`, match `cycle`, monotonic `Ball.sequence`
+Shared conventions already in place: public match id `demo`, match `cycle`, monotonic `Ball.seq`
 across cycles, and the `type: "ball"` + integer `seq` event shape for future pushes.
 
 ## 6. Frontend architecture
@@ -240,8 +255,8 @@ palette tokens are used; `line` is a derived border tint between `surface` and `
 - Suites: `health.test.js` (exact health payload, security headers, 404, malformed JSON),
   `auth.test.js` (signup/login/me, validation matrix, duplicate email, role-gated login, JWT
   failures including expiry, fan/admin middleware, password-hash exclusion),
-  `models.test.js` (unique email, Match team rules, Ball unique sequence + after-sequence query +
-  indexes, Prediction unique window + buckets + defaults + indexes, ChatMessage length/trimming,
+  `models.test.js` (unique email, Match team rules/defaults/validation, Ball unique sequence +
+  after-sequence query + indexes/outcome validation, Prediction unique window + buckets + defaults + indexes, ChatMessage length/trimming,
   chronological order + index).
 - Frontend verification: `npm run build`, plus manual/responsive browser checks at 360, 390, 768
   and 1440 px for auth screens, dashboard layout, sticky behaviour and all interactive feedback
