@@ -197,6 +197,47 @@ function buildScoreboard(state) {
   }
 }
 
+function buildBroadcastScoreboard(state) {
+  const scoreboard = buildScoreboard(state)
+  return {
+    ...scoreboard,
+    teams: state.teams.map((team) => ({
+      id: team.id,
+      name: team.name,
+      shortName: team.shortName,
+      players: team.players.map((player) => ({
+        id: player.id,
+        name: player.name,
+        battingOrder: player.battingOrder,
+      })),
+    })),
+    playerStats: (state.playerStats ?? []).map(({ playerId, batting, bowling }) => ({
+      playerId,
+      batting: {
+        runs: batting.runs,
+        balls: batting.balls,
+        fours: batting.fours,
+        sixes: batting.sixes,
+      },
+      bowling: {
+        legalBalls: bowling.legalBalls,
+        runs: bowling.runs,
+        wickets: bowling.wickets,
+      },
+    })),
+    inningsHistory: (state.inningsHistory ?? []).map((innings) => ({
+      innings: innings.innings,
+      battingTeam: innings.battingTeam,
+      bowlingTeam: innings.bowlingTeam,
+      runs: innings.runs,
+      wickets: innings.wickets,
+      legalBalls: innings.legalBalls,
+      overs: formatOvers(innings.legalBalls),
+      target: innings.target,
+    })),
+  }
+}
+
 function makeInitialDemoMatch(maxOvers) {
   const teams = structuredClone(DEMO_TEAMS)
   const firstBattingTeam = teams[0]
@@ -359,7 +400,7 @@ export async function processDelivery(matchId, deliveryOutcome) {
     type: 'ball',
     seq: result.event.seq,
     ...result.event,
-    scoreboard: result.scoreboard,
+    scoreboard: buildBroadcastScoreboard(result.state),
   })
   return result
 }

@@ -310,12 +310,11 @@ App.jsx: restoreSession() once + one app-level useMatchSync()
   for match snapshots, sequence replay and administrator-triggered simulation; base URL and Bearer
   handling are not duplicated.
 - **Synchronization** (`hooks/useMatchSync.js`) is mounted once at the app root, so route changes
-  cannot create separate dashboard and match-page timers. It fetches a snapshot, loads a bounded
-  initial history window, then requests incremental balls using `since=lastAppliedSeq`. Requests
-  are sequential/self-scheduled at 2.5 seconds, aborted on teardown, and never overlap. A replay
-  response is applied before its cursor advances. Dashboard routes send a stable viewer heartbeat
-  for development idle-pause tracking. If replay contains a sequence newer than its snapshot, the
-  synchronizer refreshes the snapshot.
+  cannot create separate dashboard and match-page subscriptions or polling intervals. It bootstraps
+  a snapshot through REST, loads a bounded recent history window, then opens one native WebSocket
+  at `since=lastAppliedSeq`. The WebSocket replays missed/archived balls and emits a sync-ready
+  event after ordered catch-up. Capped exponential backoff, browser online/offline events and
+  REST recovery replace the former 2.5-second polling loop.
 - **Authoritative store** (`stores/matchStore.js`) owns active match ID, current snapshot, ordered
   recent balls (maximum 60), on-demand older pages, simulator status, last applied sequence and
   sync/loading/error state. Events are deduplicated by `matchId + seq`; snapshots older by

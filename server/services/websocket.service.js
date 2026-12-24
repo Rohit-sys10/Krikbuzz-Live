@@ -349,6 +349,12 @@ export function createWebSocketServer(httpServer, {
         }
 
         socket.replaying = false
+        if (socket.readyState !== OPEN) return
+        socket.send(JSON.stringify({
+          type: 'sync',
+          matchId: parsed.matchId,
+          seq: socket.latestDelivered,
+        }))
       } catch (error) {
         logger.error?.(`[websocket] Replay failed for match ${parsed.matchId}.`, error)
         closeSocket(socket, 1011, 'Replay unavailable')

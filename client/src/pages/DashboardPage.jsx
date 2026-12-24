@@ -85,7 +85,7 @@ export function DashboardPage() {
       </div>
 
       <p className="mt-8 text-center text-xs leading-relaxed text-muted">
-        Match scores refresh every 2.5 seconds from the match service. WebSocket synchronization is a future integration.
+        Match scores synchronize in real time over WebSocket. REST replay remains available for recovery.
       </p>
     </DashboardLayout>
   )

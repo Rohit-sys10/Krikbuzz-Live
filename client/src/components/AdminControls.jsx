@@ -16,7 +16,7 @@ export function AdminControls({ user, className }) {
   const simulatorStatus = useMatchStore((state) => state.simulatorStatus)
   const setSimulatorStatus = useMatchStore((state) => state.setSimulatorStatus)
   const applySnapshot = useMatchStore((state) => state.applySnapshot)
-  const applyBalls = useMatchStore((state) => state.applyBalls)
+  const applyLiveBallEvent = useMatchStore((state) => state.applyLiveBallEvent)
   const [isSimulating, setIsSimulating] = useState(false)
   const [isToggling, setIsToggling] = useState(false)
   const [error, setError] = useState('')
@@ -61,7 +61,7 @@ export function AdminControls({ user, className }) {
     try {
       const result = await simulateDelivery(match.matchId)
       applySnapshot(result.scoreboard)
-      applyBalls([result.event])
+      applyLiveBallEvent({ ...result.event, type: 'ball', scoreboard: result.scoreboard })
     } catch (requestError) {
       setError(getApiErrorMessage(requestError))
     } finally {

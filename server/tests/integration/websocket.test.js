@@ -21,13 +21,18 @@ function connect(path) {
 
 function nextMessage(socket) {
   return new Promise((resolve, reject) => {
-    socket.once('message', (data) => {
+    const handler = (data) => {
       try {
-        resolve(JSON.parse(data.toString()))
+        const event = JSON.parse(data.toString())
+        if (event.type === 'sync') return
+        socket.off('message', handler)
+        resolve(event)
       } catch (error) {
+        socket.off('message', handler)
         reject(error)
       }
-    })
+    }
+    socket.on('message', handler)
   })
 }
 
@@ -106,7 +111,14 @@ describe('WebSocket match transport', () => {
     const other = await connect('/ws?matchId=other&since=0')
     const demoMessage = nextMessage(demo)
     const unexpectedOtherMessage = new Promise((resolve) => {
-      other.once('message', resolve)
+      const handler = (data) => {
+        const event = JSON.parse(data.toString())
+        if (event.type !== 'sync') {
+          other.off('message', handler)
+          resolve(data)
+        }
+      }
+      other.on('message', handler)
     })
 
     transport.broadcastMatchEvent('demo', { type: 'test', seq: 99, matchId: 'demo' })
@@ -169,7 +181,9 @@ describe('WebSocket match transport', () => {
     const socket = await connect('/ws?matchId=demo&since=1')
     const collect = new Promise((resolve) => {
       socket.on('message', (data) => {
-        received.push(JSON.parse(data.toString()))
+        const event = JSON.parse(data.toString())
+        if (event.type !== 'ball') return
+        received.push(event)
         if (received.length >= 3) resolve()
       })
     })
@@ -184,12 +198,15 @@ describe('WebSocket match transport', () => {
     await processDelivery('demo', { batRuns: 1 })
     const socket = await connect('/ws?matchId=demo&since=1')
     let received = false
-    socket.once('message', () => {
-      received = true
-    })
+    const handler = (data) => {
+      const event = JSON.parse(data.toString())
+      if (event.type === 'ball') received = true
+    }
+    socket.on('message', handler)
 
     await new Promise((resolve) => setTimeout(resolve, 50))
     expect(received).toBe(false)
+    socket.off('message', handler)
     await closeSocket(socket)
   })
 
@@ -201,7 +218,9 @@ describe('WebSocket match transport', () => {
     const socket = await connect('/ws?matchId=demo&since=0')
     const collect = new Promise((resolve) => {
       socket.on('message', (data) => {
-        received.push(JSON.parse(data.toString()))
+        const event = JSON.parse(data.toString())
+        if (event.type !== 'ball') return
+        received.push(event)
         if (received.length >= 3) resolve()
       })
     })

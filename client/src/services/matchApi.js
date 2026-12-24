@@ -1,5 +1,25 @@
 import { api } from './api.js'
 
+export function buildMatchWebSocketUrl(matchId, since) {
+  const baseUrl = import.meta.env.VITE_API_BASE_URL || '/api'
+
+  if (/^https?:\/\//i.test(baseUrl)) {
+    const apiUrl = new URL(baseUrl)
+    apiUrl.protocol = apiUrl.protocol === 'https:' ? 'wss:' : 'ws:'
+    apiUrl.pathname = apiUrl.pathname.replace(/\/api\/?$/, '').replace(/\/+$/, '') + '/ws'
+    apiUrl.search = ''
+    apiUrl.hash = ''
+    apiUrl.searchParams.set('matchId', matchId)
+    apiUrl.searchParams.set('since', String(since))
+    return apiUrl.toString()
+  }
+
+  const protocol = globalThis.location?.protocol === 'https:' ? 'wss:' : 'ws:'
+  const host = globalThis.location?.host
+  if (!host) throw new Error('A browser location is required to build the WebSocket URL.')
+  return `${protocol}//${host}/ws?matchId=${normalizedMatchId}&since=${encodedSince}`
+}
+
 export async function fetchMatches({ signal } = {}) {
   const { data } = await api.get('/matches', { signal })
   return data.matches

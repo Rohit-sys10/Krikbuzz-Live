@@ -78,7 +78,9 @@ export function getBallDescription(ball) {
 
 export function getSyncPresentation(match, syncStatus, isSyncing) {
   if (syncStatus === 'error') return { tone: 'danger', label: 'Match unavailable' }
+  if (syncStatus === 'offline') return { tone: 'neutral', label: 'Offline' }
   if (syncStatus === 'reconnecting') return { tone: 'warning', label: 'Reconnecting' }
+  if (syncStatus === 'synchronizing') return { tone: 'warning', label: 'Synchronizing' }
   if (isSyncing) return { tone: 'neutral', label: match ? 'Updating' : 'Connecting' }
   if (match?.status === 'live') return { tone: 'primary', label: 'Live simulation' }
   if (match?.status === 'completed') return { tone: 'neutral', label: 'Match completed' }

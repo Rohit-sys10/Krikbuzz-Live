@@ -2,6 +2,15 @@ import { create } from 'zustand'
 
 export const MAX_RECENT_BALLS = 60
 
+function formatOvers(legalBalls = 0) {
+  return `${Math.floor(legalBalls / 6)}.${legalBalls % 6}`
+}
+
+function mergeScoreboard(current, scoreboard) {
+  if (!scoreboard || scoreboard.matchId !== current?.matchId) return current
+  return { ...current, ...scoreboard, overs: scoreboard.overs ?? formatOvers(scoreboard.legalBalls ?? current.legalBalls) }
+}
+
 export const useMatchStore = create((set) => ({
   activeMatchId: 'demo',
   currentMatch: null,
@@ -49,6 +58,43 @@ export const useMatchStore = create((set) => ({
       }
       return { currentMatch: snapshot }
     })
+  },
+
+  applyLiveBallEvent(event) {
+    let gap = null
+    set((state) => {
+      if (event?.type !== 'ball' || event.matchId !== state.activeMatchId) return state
+      if (!Number.isSafeInteger(event.seq) || event.seq < 1) return state
+      if (event.seq <= state.lastAppliedSeq) return state
+      if (event.seq !== state.lastAppliedSeq + 1) {
+        gap = event.seq
+        return {
+          syncStatus: 'reconnecting',
+          isSyncing: true,
+          error: `A missing match sequence was detected at seq ${event.seq}.`,
+        }
+      }
+
+      const currentMatch = mergeScoreboard(state.currentMatch, event.scoreboard)
+      const bySequence = new Map(
+        state.recentBalls.map((ball) => [`${ball.matchId}:${ball.seq}`, ball]),
+      )
+      bySequence.set(`${event.matchId}:${event.seq}`, event)
+      const recentBalls = [...bySequence.values()]
+        .sort((left, right) => left.seq - right.seq)
+        .slice(-MAX_RECENT_BALLS)
+
+      return {
+        currentMatch,
+        recentBalls,
+        lastAppliedSeq: event.seq,
+        syncStatus: 'live',
+        isSyncing: false,
+        error: '',
+        lastSyncedAt: Date.now(),
+      }
+    })
+    return gap
   },
 
   applyBalls(incoming) {
@@ -118,6 +164,22 @@ export const useMatchStore = create((set) => ({
     set((state) => ({
       isSyncing: true,
       syncStatus: state.currentMatch ? state.syncStatus : 'loading',
+    }))
+  },
+
+  setSynchronizing() {
+    set((state) => ({
+      isSyncing: true,
+      syncStatus: 'synchronizing',
+      error: '',
+    }))
+  },
+
+  setOffline() {
+    set((state) => ({
+      isSyncing: false,
+      syncStatus: 'offline',
+      error: state.currentMatch ? 'The browser is offline.' : 'You are offline.',
     }))
   },
 

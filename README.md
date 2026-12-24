@@ -6,8 +6,9 @@ a production-shaped MERN stack.
 
 > **Implemented:** Express API, MongoDB models, pure cricket rules engine, transactional match
 > service, single-instance automatic demo simulator, match discovery/replay/admin simulation REST
-> endpoints, the synchronized protected dashboard, JWT auth, role checks and admin provisioning.
-> Prediction scoring, leaderboard, fan chat, Ask the Match, WebSockets and AI remain future work;
+> endpoints, WebSocket live/replay delivery, the synchronized protected dashboard, JWT auth, role
+> checks and admin provisioning. Prediction scoring, leaderboard, fan chat, Ask the Match and AI
+> remain future work;
 > their dashboard sections are honest disabled or empty states.
 
 ## Tech stack
