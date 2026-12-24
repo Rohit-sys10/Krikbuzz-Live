@@ -159,4 +159,79 @@ describe('WebSocket match transport', () => {
     })
     expect(invalid).toBe(400)
   })
+
+  it('replays missed balls in ascending order and follows a new delivery', async () => {
+    await processDelivery('demo', { batRuns: 1 })
+    await processDelivery('demo', { batRuns: 2 })
+    await processDelivery('demo', { batRuns: 3 })
+
+    const received = []
+    const socket = await connect('/ws?matchId=demo&since=1')
+    const collect = new Promise((resolve) => {
+      socket.on('message', (data) => {
+        received.push(JSON.parse(data.toString()))
+        if (received.length >= 3) resolve()
+      })
+    })
+    await processDelivery('demo', { batRuns: 4 })
+    await Promise.race([collect, new Promise((resolve) => setTimeout(resolve, 150))])
+
+    expect(received.map((event) => event.seq)).toEqual([2, 3, 4])
+    await closeSocket(socket)
+  })
+
+  it('returns no replay events when since equals the current sequence', async () => {
+    await processDelivery('demo', { batRuns: 1 })
+    const socket = await connect('/ws?matchId=demo&since=1')
+    let received = false
+    socket.once('message', () => {
+      received = true
+    })
+
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(received).toBe(false)
+    await closeSocket(socket)
+  })
+
+  it('deduplicates overlap and orders buffered events after replay', async () => {
+    await processDelivery('demo', { batRuns: 1 })
+    await processDelivery('demo', { batRuns: 2 })
+
+    const received = []
+    const socket = await connect('/ws?matchId=demo&since=0')
+    const collect = new Promise((resolve) => {
+      socket.on('message', (data) => {
+        received.push(JSON.parse(data.toString()))
+        if (received.length >= 3) resolve()
+      })
+    })
+    await processDelivery('demo', { batRuns: 3 })
+    transport.broadcastMatchEvent('demo', {
+      type: 'ball',
+      seq: 2,
+      matchId: 'demo',
+      batRuns: 2,
+    })
+
+    await Promise.race([collect, new Promise((resolve) => setTimeout(resolve, 100))])
+
+    expect(received.map((event) => event.seq)).toEqual([1, 2, 3])
+    await closeSocket(socket)
+  })
+
+  it('closes future cursors explicitly and keeps clients independent', async () => {
+    const futureClosed = await new Promise((resolve) => {
+      const socket = new WebSocket(`${baseUrl}/ws?matchId=demo&since=900`)
+      socket.once('close', (code, reason) => resolve({ code, reason: reason.toString() }))
+      socket.once('error', () => {})
+    })
+    expect(futureClosed).toMatchObject({ code: 1008 })
+    expect(futureClosed.reason).toContain('Future cursor')
+
+    const first = await connect('/ws?matchId=demo&since=0')
+    await processDelivery('demo', { batRuns: 1 })
+    const second = await connect('/ws?matchId=demo&since=1')
+    expect(transport.getConnectionCount('demo')).toBe(2)
+    await Promise.all([closeSocket(first), closeSocket(second)])
+  })
 })

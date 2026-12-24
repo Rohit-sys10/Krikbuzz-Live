@@ -272,7 +272,7 @@ scoring logic or access models directly from route handlers.
 | `GET /api/matches/:id/leaderboard`                  | Future; aggregation on the `Prediction` index `{ match, cycle, points: -1 }`. |
 | `POST /api/matches/:id/chat`                        | Future; authenticated, 280-character limit, moderation and rate limiting. |
 | `POST /api/matches/:id/ask`                         | Future; read verified stored match data and refuse unsupported questions. |
-| `GET /ws?matchId=demo&since=sequence`               | Module 3; attach to the exported `http.Server`, publish committed events with strictly increasing `seq` and replay after a client's cursor. |
+| `GET /ws?matchId=demo&since=sequence`               | Module 3.1/3.2; attached native `ws` transport publishes committed ball events, replays archived/live balls after the cursor in bounded batches, and merges/deduplicates buffered live events using the sequence high-watermark. |
 
 All successful response projections omit MongoDB `_id`/`__v` and unrelated database fields. Match
 snapshots include only the team/player fields needed to identify scorecard rows; no role or bowling

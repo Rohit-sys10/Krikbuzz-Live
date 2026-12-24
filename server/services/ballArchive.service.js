@@ -236,6 +236,70 @@ export async function readArchivedAndLiveBallsAfter(matchId, since) {
   })
 }
 
+export async function readArchivedAndLiveBallsAfterPage(
+  matchId,
+  since,
+  limit = 500,
+  maxSeq = Number.MAX_SAFE_INTEGER,
+) {
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 500) {
+    throw new TypeError('limit must be an integer from 1 through 500.')
+  }
+  if (!Number.isSafeInteger(maxSeq) || maxSeq < 0) {
+    throw new TypeError('maxSeq must be a non-negative safe integer.')
+  }
+
+  return readInSnapshot(async (session) => {
+    const records = new Map()
+
+    const liveBalls = await Ball.find({
+      matchId,
+      seq: { $gt: since, $lte: maxSeq },
+    })
+      .sort({ seq: 1 })
+      .limit(limit)
+      .session(session)
+      .lean()
+    for (const ball of liveBalls) records.set(ball.seq, ball)
+
+    const overlappingArchive = await BallArchive.findOne({
+      _id: { $lte: archiveId(matchId, since) },
+      matchId,
+      lastSeq: { $gt: since },
+      firstSeq: { $lte: maxSeq },
+    })
+      .sort({ _id: -1 })
+      .session(session)
+      .lean()
+    if (overlappingArchive) {
+      for (const ball of decodeBallArchive(overlappingArchive)) {
+        if (ball.seq > since && ball.seq <= maxSeq) records.set(ball.seq, ball)
+      }
+    }
+
+    const archives = await BallArchive.find({
+      matchId,
+      _id: {
+        $gt: archiveId(matchId, since),
+        $lte: archiveId(matchId, maxSeq),
+      },
+    })
+      .sort({ _id: 1 })
+      .limit(MAX_HISTORY_ARCHIVES)
+      .session(session)
+      .lean()
+    for (const archive of archives) {
+      for (const ball of decodeBallArchive(archive)) {
+        if (ball.seq > since && ball.seq <= maxSeq) records.set(ball.seq, ball)
+      }
+    }
+
+    return [...records.values()]
+      .sort((left, right) => left.seq - right.seq)
+      .slice(0, limit)
+  })
+}
+
 export async function readBallsBefore(matchId, before, limit = 60) {
   return readInSnapshot(async (session) => {
     const candidates = new Map()

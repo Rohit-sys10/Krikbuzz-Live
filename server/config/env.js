@@ -92,7 +92,7 @@ export function createRuntimeConfig(data, jwtSecret) {
       data.NODE_ENV !== 'test' && (data.NODE_ENV === 'production' || data.SIMULATOR_ENABLED),
     simulatorIntervalMs: data.SIMULATOR_INTERVAL_MS,
     simulatorStartPaused: data.NODE_ENV === 'development' && data.SIMULATOR_START_PAUSED,
-    simulatorIdlePauseEnabled: data.NODE_ENV === 'development' && data.SIMULATOR_IDLE_PAUSE,
+    simulatorIdlePauseEnabled: false,
     simulatorManualControlsEnabled:
       data.NODE_ENV === 'development' && data.SIMULATOR_MANUAL_CONTROLS,
     simulatorControlRequestsEnabled:

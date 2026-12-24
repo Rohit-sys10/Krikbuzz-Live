@@ -2,13 +2,40 @@ import { WebSocket, WebSocketServer } from 'ws'
 import { env } from '../config/env.js'
 import { Match } from '../models/Match.js'
 import { matchIdSchema } from '../validators/match.validator.js'
+import { readArchivedAndLiveBallsAfterPage } from './ballArchive.service.js'
 
 const OPEN = WebSocket.OPEN
+const REPLAY_BATCH_SIZE = 500
+const MAX_PENDING_EVENTS = 2000
+const MAX_BUFFERED_AMOUNT = 64 * 1024
 
 let activeTransport = null
 
 function normalizeOrigin(origin) {
   return typeof origin === 'string' ? origin.trim().replace(/\/+$/, '') : origin
+}
+
+function publicBallEvent(ball) {
+  return {
+    type: 'ball',
+    matchId: ball.matchId,
+    seq: ball.seq,
+    cycle: ball.cycle,
+    innings: ball.innings,
+    over: ball.over,
+    deliveryInOver: ball.deliveryInOver,
+    batRuns: ball.batRuns,
+    extras: ball.extras,
+    extraType: ball.extraType,
+    totalRuns: ball.totalRuns,
+    isWicket: ball.isWicket,
+    dismissalType: ball.dismissalType,
+    isLegal: ball.isLegal,
+    batter: ball.batter,
+    bowler: ball.bowler,
+    scoreAfter: ball.scoreAfter,
+    commentary: ball.commentary,
+  }
 }
 
 function parseConnectionUrl(requestUrl) {
@@ -86,6 +113,7 @@ export function createWebSocketServer(httpServer, {
   }
 
   function closeSocket(socket, code, reason) {
+    socket.replayClosed = true
     if (socket.readyState === OPEN) socket.close(code, reason)
     else if (socket.readyState !== WebSocket.CLOSED) socket.terminate()
   }
@@ -110,8 +138,28 @@ export function createWebSocketServer(httpServer, {
         continue
       }
       try {
+        if (socket.replaying) {
+          if (!Number.isSafeInteger(event?.seq) || event.seq <= socket.since) continue
+          if (socket.pendingEvents.size >= MAX_PENDING_EVENTS) {
+            closeSocket(socket, 1008, 'Replay buffer limit reached')
+            continue
+          }
+          socket.pendingEvents.set(event.seq, event)
+          continue
+        }
+        if (event?.type !== 'ball') {
+          socket.send(payload)
+          sent += 1
+          continue
+        }
+        if (!Number.isSafeInteger(event?.seq) || event.seq <= socket.latestDelivered) continue
+        if (event.seq !== socket.latestDelivered + 1) {
+          closeSocket(socket, 1008, 'Missing live sequence')
+          continue
+        }
         socket.send(payload)
         sent += 1
+        socket.latestDelivered = event.seq
         if (socket.bufferedAmount > backpressureBytes) {
           socket.slowClientMisses = (socket.slowClientMisses ?? 0) + 1
           if (socket.slowClientMisses >= 2) closeSocket(socket, 1008, 'Slow client')
@@ -196,16 +244,116 @@ export function createWebSocketServer(httpServer, {
     socket.slowClientMisses = 0
     socket.matchId = parsed.matchId
     socket.since = parsed.since
+    socket.latestDelivered = parsed.since
+    socket.pendingEvents = new Map()
+    socket.replaying = true
+    socket.replayClosed = false
     register(parsed.matchId, socket)
 
     socket.on('pong', () => {
       socket.isAlive = true
     })
-    socket.on('close', () => unregister(parsed.matchId, socket))
+    socket.on('close', () => {
+      socket.replayClosed = true
+      socket.pendingEvents?.clear()
+      unregister(parsed.matchId, socket)
+    })
     socket.on('error', (error) => {
       logger.error?.(`[websocket] Client error for match ${parsed.matchId}.`, error)
       socket.terminate()
     })
+
+    void (async () => {
+      try {
+        const match = await Match.findOne({ matchId: parsed.matchId })
+          .select({ matchId: 1, lastSeq: 1 })
+          .lean()
+        if (!match) {
+          closeSocket(socket, 1008, 'Match unavailable')
+          return
+        }
+        if (socket.readyState !== OPEN) return
+        if (parsed.since > match.lastSeq) {
+          closeSocket(socket, 1008, 'Future cursor unavailable')
+          return
+        }
+
+        let cursor = parsed.since
+        const boundary = match.lastSeq
+        while (socket.readyState === OPEN && !socket.replayClosed && cursor < boundary) {
+          const page = await readArchivedAndLiveBallsAfterPage(
+            parsed.matchId,
+            cursor,
+            REPLAY_BATCH_SIZE,
+            boundary,
+          )
+          if (socket.readyState !== OPEN || socket.replayClosed) return
+          if (page.length === 0) {
+            closeSocket(socket, 1008, 'Historical replay unavailable')
+            return
+          }
+
+          for (const ball of page) {
+            if (ball.seq <= socket.latestDelivered) continue
+            if (ball.seq !== socket.latestDelivered + 1) {
+              closeSocket(socket, 1008, 'Historical replay sequence gap')
+              return
+            }
+
+            const event = publicBallEvent(ball)
+            if (socket.bufferedAmount > MAX_BUFFERED_AMOUNT) {
+              socket.slowClientMisses = (socket.slowClientMisses ?? 0) + 1
+              if (socket.slowClientMisses >= 2) {
+                closeSocket(socket, 1008, 'Slow client')
+                return
+              }
+            } else {
+              socket.slowClientMisses = 0
+            }
+            socket.send(JSON.stringify(event))
+            socket.latestDelivered = ball.seq
+            cursor = ball.seq
+          }
+        }
+
+        if (socket.readyState !== OPEN || socket.replayClosed) return
+        if (cursor !== boundary) {
+          closeSocket(socket, 1008, 'Historical replay incomplete')
+          return
+        }
+
+        const pending = [...socket.pendingEvents.values()]
+          .filter((event) => event.seq > socket.latestDelivered)
+          .sort((left, right) => left.seq - right.seq)
+        socket.pendingEvents.clear()
+        for (const event of pending) {
+          if (socket.readyState !== OPEN) return
+          if (event.seq <= socket.latestDelivered) continue
+          if (event.type !== 'ball') {
+            socket.send(JSON.stringify(event))
+            continue
+          }
+          if (event.seq !== socket.latestDelivered + 1) {
+            closeSocket(socket, 1008, 'Missing buffered sequence')
+            return
+          }
+          socket.send(JSON.stringify(event))
+          socket.latestDelivered = event.seq
+          if (socket.bufferedAmount > backpressureBytes) {
+            socket.slowClientMisses = (socket.slowClientMisses ?? 0) + 1
+            if (socket.slowClientMisses >= 2) {
+              closeSocket(socket, 1008, 'Slow client')
+              return
+            }
+          }
+        }
+
+        socket.replaying = false
+      } catch (error) {
+        logger.error?.(`[websocket] Replay failed for match ${parsed.matchId}.`, error)
+        closeSocket(socket, 1011, 'Replay unavailable')
+      }
+    })()
   })
 
   const transport = {

@@ -48,7 +48,7 @@ describe('live match configuration', () => {
       envSchema.parse({
         NODE_ENV: 'development',
         SIMULATOR_START_PAUSED: 'true',
-        SIMULATOR_IDLE_PAUSE: 'false',
+        SIMULATOR_IDLE_PAUSE: 'true',
         SIMULATOR_MANUAL_CONTROLS: 'false',
       }),
       'test-secret',
