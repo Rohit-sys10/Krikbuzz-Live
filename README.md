@@ -19,7 +19,7 @@ a production-shaped MERN stack.
 | Backend  | Node.js, Express 5, JavaScript ES Modules, MongoDB + Mongoose, JWT, bcrypt, Zod         |
 | Testing  | Vitest, Supertest, `mongodb-memory-server` (isolated test database)                     |
 
-Deferred on purpose: `ws`, Gemini/Groq, Redis Pub/Sub.
+Deferred on purpose: Gemini/Groq, Redis Pub/Sub. Native `ws` is implemented for Modules 3.1–3.4.
 
 ## Folder structure
 
@@ -112,6 +112,9 @@ dashboard. `/dashboard` is the canonical match centre; `/matches/demo` redirects
 Administrators can sign in at `/admin/login` and use the dashboard's one-delivery control.
 In development, administrators can also pause or resume the automatic simulator.
 Vite proxies `/api` to `http://localhost:5000`, so no CORS setup is needed in development.
+Browser authentication is tab-local: refreshing a tab restores only that tab's
+`sessionStorage` JWT/user pair. Logging out or receiving a 401 in one tab does not
+modify another same-origin tab's session.
 
 ### 4. Create an administrator
 
@@ -176,6 +179,36 @@ An isolated replica-set measurement over 31 existing Ball documents recorded 13,
 gzip-compressed JSON was 985 bytes (7.09% of sampled BSON bytes). Archiving those 31 events used
 1,244 archive BSON bytes plus 4,096 index bytes, or 172.3 measured bytes/event in that test database.
 This is a sample result, not a guarantee of Atlas index allocation or production compression.
+
+### WebSocket and local reliability testing
+
+The backend exposes the native WebSocket contract:
+
+```text
+/ws?matchId=demo&since=<sequence>
+```
+
+Run the focused backend suite and frontend tests/build:
+
+```bash
+cd server && npm test
+cd ../client && npm test && npm run build
+```
+
+Run the 50-client concurrency script only against an isolated local or explicitly authorized test
+server. It does not create a simulator and does not target public or production hosts:
+
+```bash
+cd server
+WS_LOAD_TEST=true API_TEST_URL=http://127.0.0.1:5000/api \
+WS_TEST_URL=ws://127.0.0.1:5000/ws npm run test:ws-load
+```
+
+The script tracks duplicates, missing and out-of-order sequences, reconnection replay and
+`publishedAtMs`-based end-to-end latency for every client. It reports minimum, average, p95, p99,
+maximum and violations over 1000 ms. Do not interpret an average or p95 alone as acceptance:
+any individual delivery over one second is reported. Production WebSocket hosting must support
+long-lived upgrade connections and should run exactly one simulator-owning backend instance.
 
 ## API reference (implemented)
 

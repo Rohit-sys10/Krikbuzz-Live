@@ -7,8 +7,10 @@ const USER_KEY = 'krikbuzz.user'
 
 function readStoredUser() {
   try {
-    const raw = localStorage.getItem(USER_KEY)
-    return raw ? JSON.parse(raw) : null
+    const raw = globalThis.sessionStorage?.getItem(USER_KEY)
+    if (!raw) return null
+    const user = JSON.parse(raw)
+    return user && (user.role === 'fan' || user.role === 'admin') ? user : null
   } catch {
     return null
   }
@@ -16,8 +18,10 @@ function readStoredUser() {
 
 function writeSession(token, user) {
   try {
-    if (token) localStorage.setItem(TOKEN_KEY, token)
-    if (user) localStorage.setItem(USER_KEY, JSON.stringify(user))
+    if (typeof token !== 'string' || !token) return
+    if (!user || (user.role !== 'fan' && user.role !== 'admin')) return
+    globalThis.sessionStorage?.setItem(TOKEN_KEY, token)
+    globalThis.sessionStorage?.setItem(USER_KEY, JSON.stringify(user))
   } catch {
     // Storage can be unavailable (private mode, quota); the in-memory session still works.
   }
@@ -25,14 +29,26 @@ function writeSession(token, user) {
 
 function clearSession() {
   try {
-    localStorage.removeItem(TOKEN_KEY)
-    localStorage.removeItem(USER_KEY)
+    globalThis.sessionStorage?.removeItem(TOKEN_KEY)
+    globalThis.sessionStorage?.removeItem(USER_KEY)
   } catch {
     // Ignore storage failures during logout.
   }
 }
 
-const storedToken = localStorage.getItem(TOKEN_KEY)
+try {
+  globalThis.localStorage?.removeItem(TOKEN_KEY)
+  globalThis.localStorage?.removeItem(USER_KEY)
+} catch {
+  // Ignore legacy storage cleanup failures.
+}
+
+let storedToken = null
+try {
+  storedToken = globalThis.sessionStorage?.getItem(TOKEN_KEY) || null
+} catch {
+  storedToken = null
+}
 if (storedToken) setAuthToken(storedToken)
 
 export const useAuthStore = create((set, get) => ({
@@ -54,6 +70,12 @@ export const useAuthStore = create((set, get) => ({
   },
 
   applySession(token, user) {
+    if (typeof token !== 'string' || !token) {
+      throw new TypeError('A valid authentication token is required.')
+    }
+    if (!user || (user.role !== 'fan' && user.role !== 'admin')) {
+      throw new TypeError('A valid authenticated user role is required.')
+    }
     setAuthToken(token)
     writeSession(token, user)
     set({ token, user, status: 'authenticated' })

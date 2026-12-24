@@ -253,4 +253,97 @@ describe('WebSocket match transport', () => {
     expect(transport.getConnectionCount('demo')).toBe(2)
     await Promise.all([closeSocket(first), closeSocket(second)])
   })
+
+  it('disconnects live delivery gaps without advancing the client state', async () => {
+    const socket = await connect('/ws?matchId=demo&since=0')
+    await new Promise((resolve) => {
+      const handler = (data) => {
+        if (JSON.parse(data.toString()).type === 'sync') {
+          socket.off('message', handler)
+          resolve()
+        }
+      }
+      socket.on('message', handler)
+    })
+
+    const closed = new Promise((resolve) => {
+      socket.once('close', (code, reason) => resolve({ code, reason: reason.toString() }))
+    })
+    transport.broadcastMatchEvent('demo', { type: 'ball', matchId: 'demo', seq: 5 })
+    await expect(closed).resolves.toMatchObject({ code: 1008 })
+  })
+
+  it('disconnects persistently slow replay/live sockets', async () => {
+    const socket = await connect('/ws?matchId=demo&since=0')
+    await new Promise((resolve) => {
+      const handler = (data) => {
+        if (JSON.parse(data.toString()).type === 'sync') {
+          socket.off('message', handler)
+          resolve()
+        }
+      }
+      socket.on('message', handler)
+    })
+    const serverSocket = [...transport.wss.clients].find((client) =>
+      client.readyState === WebSocket.OPEN,
+    )
+    expect(serverSocket).toBeTruthy()
+    Object.defineProperty(serverSocket, 'bufferedAmount', {
+      configurable: true,
+      get: () => 128 * 1024,
+    })
+    const closed = new Promise((resolve) => {
+      socket.once('close', (code) => resolve(code))
+    })
+
+    transport.broadcastMatchEvent('demo', { type: 'ball', matchId: 'demo', seq: 1 })
+    transport.broadcastMatchEvent('demo', { type: 'ball', matchId: 'demo', seq: 2 })
+    await expect(closed).resolves.toBe(1008)
+    await closeSocket(socket)
+  })
+
+  it('cleans replay resources immediately when a client closes during replay', async () => {
+    await processDelivery('demo', { batRuns: 1 })
+    await processDelivery('demo', { batRuns: 2 })
+    const socket = await connect('/ws?matchId=demo&since=0')
+    await closeSocket(socket)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(transport.getConnectionCount('demo')).toBe(0)
+  })
+
+  it('closes the transport and all match rooms cleanly', async () => {
+    const socket = await connect('/ws?matchId=demo&since=0')
+    await transport.close()
+    await new Promise((resolve) => {
+      if (socket.readyState === WebSocket.CLOSED) resolve()
+      else socket.once('close', resolve)
+    })
+    expect(transport.getConnectionCount()).toBe(0)
+  })
+
+  it('broadcasts match-specific simulator status changes', async () => {
+    transport = createWebSocketServer(httpServer)
+    const socket = await connect('/ws?matchId=demo&since=0')
+    await new Promise((resolve) => {
+      const handler = (data) => {
+        if (JSON.parse(data.toString()).type === 'sync') {
+          socket.off('message', handler)
+          resolve()
+        }
+      }
+      socket.on('message', handler)
+    })
+    const status = nextMessage(socket)
+    transport.broadcastMatchEvent('demo', {
+      type: 'simulator',
+      matchId: 'demo',
+      simulator: { running: false, paused: true, pauseReason: 'manual' },
+    })
+    await expect(status).resolves.toMatchObject({
+      type: 'simulator',
+      matchId: 'demo',
+      simulator: { paused: true, pauseReason: 'manual' },
+    })
+    await closeSocket(socket)
+  })
 })

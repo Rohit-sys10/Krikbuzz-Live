@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Pause, Play, ShieldCheck } from 'lucide-react'
 import {
   fetchSimulatorStatus,
@@ -18,6 +18,7 @@ export function AdminControls({ user, className }) {
   const applySnapshot = useMatchStore((state) => state.applySnapshot)
   const applyLiveBallEvent = useMatchStore((state) => state.applyLiveBallEvent)
   const [isSimulating, setIsSimulating] = useState(false)
+  const manualSimulationInFlight = useRef(false)
   const [isToggling, setIsToggling] = useState(false)
   const [error, setError] = useState('')
 
@@ -55,7 +56,8 @@ export function AdminControls({ user, className }) {
   }
 
   async function handleSimulate() {
-    if (!match || isSimulating || !simulatorStatus?.manualControlsEnabled) return
+    if (!match || isSimulating || manualSimulationInFlight.current || !simulatorStatus?.manualControlsEnabled) return
+    manualSimulationInFlight.current = true
     setIsSimulating(true)
     setError('')
     try {
@@ -65,6 +67,7 @@ export function AdminControls({ user, className }) {
     } catch (requestError) {
       setError(getApiErrorMessage(requestError))
     } finally {
+      manualSimulationInFlight.current = false
       setIsSimulating(false)
     }
   }

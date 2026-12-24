@@ -1,7 +1,19 @@
 import { api } from './api.js'
 
-export function buildMatchWebSocketUrl(matchId, since) {
-  const baseUrl = import.meta.env.VITE_API_BASE_URL || '/api'
+export function buildMatchWebSocketUrl(
+  matchId,
+  since,
+  baseUrl = import.meta.env.VITE_API_BASE_URL || '/api',
+) {
+  const normalizedMatchId = typeof matchId === 'string'
+    ? matchId.trim().toLowerCase()
+    : ''
+  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(normalizedMatchId) || normalizedMatchId.length > 64) {
+    throw new TypeError('matchId must be a valid public match identifier.')
+  }
+  if (!Number.isSafeInteger(since) || since < 0) {
+    throw new TypeError('since must be a non-negative safe integer.')
+  }
 
   if (/^https?:\/\//i.test(baseUrl)) {
     const apiUrl = new URL(baseUrl)
@@ -9,7 +21,7 @@ export function buildMatchWebSocketUrl(matchId, since) {
     apiUrl.pathname = apiUrl.pathname.replace(/\/api\/?$/, '').replace(/\/+$/, '') + '/ws'
     apiUrl.search = ''
     apiUrl.hash = ''
-    apiUrl.searchParams.set('matchId', matchId)
+    apiUrl.searchParams.set('matchId', normalizedMatchId)
     apiUrl.searchParams.set('since', String(since))
     return apiUrl.toString()
   }
@@ -17,7 +29,10 @@ export function buildMatchWebSocketUrl(matchId, since) {
   const protocol = globalThis.location?.protocol === 'https:' ? 'wss:' : 'ws:'
   const host = globalThis.location?.host
   if (!host) throw new Error('A browser location is required to build the WebSocket URL.')
-  return `${protocol}//${host}/ws?matchId=${normalizedMatchId}&since=${encodedSince}`
+  const url = new URL(`${protocol}//${host}/ws`)
+  url.searchParams.set('matchId', normalizedMatchId)
+  url.searchParams.set('since', String(since))
+  return url.toString()
 }
 
 export async function fetchMatches({ signal } = {}) {

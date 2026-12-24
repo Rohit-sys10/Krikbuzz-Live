@@ -8,11 +8,15 @@ export const api = axios.create({
   headers: { 'Content-Type': 'application/json' },
 })
 
-let authToken = null
 let unauthorizedHandler = null
 
 export function setAuthToken(token) {
-  authToken = token || null
+  try {
+    if (token) globalThis.sessionStorage?.setItem('krikbuzz.token', token)
+    else globalThis.sessionStorage?.removeItem('krikbuzz.token')
+  } catch {
+    // The in-memory auth store remains authoritative if tab storage is unavailable.
+  }
 }
 
 export function setUnauthorizedHandler(handler) {
@@ -20,8 +24,16 @@ export function setUnauthorizedHandler(handler) {
 }
 
 api.interceptors.request.use((config) => {
-  if (authToken) {
-    config.headers.Authorization = `Bearer ${authToken}`
+  let token = null
+  try {
+    token = globalThis.sessionStorage?.getItem('krikbuzz.token') || null
+  } catch {
+    token = null
+  }
+  if (token) {
+    config.headers.Authorization = `Bearer ${token}`
+  } else if (config.headers?.Authorization) {
+    delete config.headers.Authorization
   }
   return config
 })
@@ -37,7 +49,18 @@ api.interceptors.response.use(
     const isAuthAttempt = AUTH_ATTEMPT_PATHS.some((path) => url.includes(path))
 
     if (status === 401 && !isAuthAttempt && unauthorizedHandler) {
-      unauthorizedHandler()
+      let currentToken = null
+      let requestToken = null
+      try {
+        currentToken = globalThis.sessionStorage?.getItem('krikbuzz.token') || null
+      } catch {
+        currentToken = null
+      }
+      const authorization = error.config?.headers?.Authorization
+      if (typeof authorization === 'string' && authorization.startsWith('Bearer ')) {
+        requestToken = authorization.slice('Bearer '.length)
+      }
+      if (!requestToken || requestToken === currentToken) unauthorizedHandler()
     }
 
     return Promise.reject(error)

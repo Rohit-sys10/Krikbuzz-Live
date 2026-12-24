@@ -68,10 +68,6 @@ export function useMatchSync() {
         const snapshot = matches.find((match) => match.matchId === activeMatchId)
         if (!snapshot) throw new Error(`Match "${activeMatchId}" was not found.`)
 
-        const store = useMatchStore.getState()
-        store.applySnapshot(snapshot)
-        store.advanceLastAppliedSeq(snapshot.lastSeq)
-
         if (tracksViewer) {
           const simulatorStatus = await registerMatchViewer(activeMatchId, VIEWER_ID, {
             signal: bootstrapController.signal,
@@ -85,7 +81,24 @@ export function useMatchSync() {
           signal: bootstrapController.signal,
         })
         if (disposed) return false
-        useMatchStore.getState().applyBalls(balls)
+
+        const newestReplaySeq = balls.reduce(
+          (highest, ball) => Math.max(highest, ball.seq),
+          snapshot.lastSeq,
+        )
+        let authoritativeSnapshot = snapshot
+        if (newestReplaySeq > snapshot.lastSeq) {
+          const refreshedMatches = await fetchMatches({ signal: bootstrapController.signal })
+          if (disposed) return false
+          authoritativeSnapshot = refreshedMatches.find(
+            (match) => match.matchId === activeMatchId,
+          ) ?? snapshot
+        }
+
+        const store = useMatchStore.getState()
+        store.applySnapshot(authoritativeSnapshot)
+        store.applyBalls(balls)
+        store.advanceLastAppliedSeq(authoritativeSnapshot.lastSeq)
         useMatchStore.getState().setSynchronizing()
         return true
       } catch (error) {
@@ -104,10 +117,22 @@ export function useMatchSync() {
       closeConnection('Replacing match subscription')
 
       const ready = await bootstrap()
-      if (!ready || disposed) return
+      if (!ready || disposed) {
+        if (!disposed) scheduleReconnect()
+        return
+      }
 
       const seq = useMatchStore.getState().lastAppliedSeq
-      const url = buildMatchWebSocketUrl(activeMatchId, seq)
+      let url
+      try {
+        url = buildMatchWebSocketUrl(activeMatchId, seq)
+      } catch (error) {
+        if (!disposed) {
+          useMatchStore.getState().syncFailed(getApiErrorMessage(error))
+          scheduleReconnect()
+        }
+        return
+      }
       intentionalClose = false
 
       currentConnection = createMatchWebSocket({
@@ -117,8 +142,8 @@ export function useMatchSync() {
         },
         onSync: (event) => {
           if (disposed || event.matchId !== activeMatchId) return
-          useMatchStore.getState().syncSucceeded()
           useMatchStore.getState().advanceLastAppliedSeq(event.seq)
+          useMatchStore.getState().syncSucceeded()
           retryAttempts = 0
           clearReconnect()
         },
@@ -126,6 +151,10 @@ export function useMatchSync() {
           if (disposed) return
           const gap = useMatchStore.getState().applyLiveBallEvent(event)
           if (gap !== null) void recoverFromGap()
+        },
+        onSimulator: (event) => {
+          if (disposed || event.matchId !== activeMatchId || !event.simulator) return
+          useMatchStore.getState().setSimulatorStatus(event.simulator)
         },
         onClose: (event) => {
           if (intentionalClose) {
@@ -148,6 +177,7 @@ export function useMatchSync() {
         onError: () => {
           if (!disposed) {
             useMatchStore.getState().syncFailed('The live connection could not be established.')
+            scheduleReconnect()
           }
         },
       })
@@ -158,9 +188,8 @@ export function useMatchSync() {
       recoveryInProgress = true
       clearReconnect()
       closeConnection('Recovering match sequence')
-      const ready = await bootstrap()
       recoveryInProgress = false
-      if (ready && !disposed) await connect()
+      if (!disposed) await connect()
     }
 
     function handleOnline() {

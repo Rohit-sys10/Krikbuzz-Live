@@ -25,6 +25,11 @@ export default defineConfig(({ mode }) => {
           target: env.API_PROXY_TARGET || 'http://localhost:5000',
           changeOrigin: true,
         },
+        '/ws': {
+          target: env.API_PROXY_TARGET || 'http://localhost:5000',
+          changeOrigin: true,
+          ws: true,
+        },
       },
     },
     preview: {

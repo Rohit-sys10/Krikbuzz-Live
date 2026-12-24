@@ -11,6 +11,7 @@
     "start": "node server.js",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:ws-load": "node scripts/ws-load-test.js",
     "create-admin": "node scripts/create-admin.js"
   },
   "dependencies": {

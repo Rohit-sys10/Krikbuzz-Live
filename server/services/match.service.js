@@ -399,6 +399,7 @@ export async function processDelivery(matchId, deliveryOutcome) {
   broadcastMatchEvent(normalizedMatchId, {
     type: 'ball',
     seq: result.event.seq,
+    publishedAtMs: Date.now(),
     ...result.event,
     scoreboard: buildBroadcastScoreboard(result.state),
   })

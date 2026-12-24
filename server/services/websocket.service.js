@@ -35,6 +35,11 @@ function publicBallEvent(ball) {
     bowler: ball.bowler,
     scoreAfter: ball.scoreAfter,
     commentary: ball.commentary,
+    publishedAtMs: ball.createdAt instanceof Date
+      ? ball.createdAt.getTime()
+      : typeof ball.createdAt === 'number'
+        ? ball.createdAt
+        : null,
   }
 }
 
@@ -139,6 +144,17 @@ export function createWebSocketServer(httpServer, {
       }
       try {
         if (socket.replaying) {
+          if (event?.type === 'simulator') {
+            if (socket.pendingEvents.size >= MAX_PENDING_EVENTS) {
+              closeSocket(socket, 1008, 'Replay buffer limit reached')
+              continue
+            }
+            socket.pendingEvents.set(
+              `simulator:${Date.now()}:${Math.random()}`,
+              event,
+            )
+            continue
+          }
           if (!Number.isSafeInteger(event?.seq) || event.seq <= socket.since) continue
           if (socket.pendingEvents.size >= MAX_PENDING_EVENTS) {
             closeSocket(socket, 1008, 'Replay buffer limit reached')
@@ -219,7 +235,7 @@ export function createWebSocketServer(httpServer, {
     })
   }
 
-  httpServer.on('upgrade', (request, socket, head) => {
+  const upgradeHandler = (request, socket, head) => {
     let pathname
     try {
       pathname = new URL(request.url, 'http://localhost').pathname
@@ -231,7 +247,8 @@ export function createWebSocketServer(httpServer, {
       return
     }
     void handleUpgrade(request, socket, head)
-  })
+  }
+  httpServer.on('upgrade', upgradeHandler)
 
   wss.on('connection', (socket, request) => {
     const parsed = parseConnectionUrl(request.url)
@@ -323,8 +340,12 @@ export function createWebSocketServer(httpServer, {
         }
 
         const pending = [...socket.pendingEvents.values()]
-          .filter((event) => event.seq > socket.latestDelivered)
-          .sort((left, right) => left.seq - right.seq)
+          .filter((event) => event.type === 'simulator' || event.seq > socket.latestDelivered)
+          .sort((left, right) => {
+            if (left.type === 'simulator') return -1
+            if (right.type === 'simulator') return 1
+            return left.seq - right.seq
+          })
         socket.pendingEvents.clear()
         for (const event of pending) {
           if (socket.readyState !== OPEN) return
@@ -387,6 +408,7 @@ export function createWebSocketServer(httpServer, {
     },
     close() {
       clearInterval(heartbeat)
+      httpServer.removeListener('upgrade', upgradeHandler)
       for (const sockets of connectionsByMatch.values()) {
         for (const socket of sockets) closeSocket(socket, 1001, 'Server shutting down')
       }
