@@ -270,6 +270,11 @@ describe('Prediction model', () => {
     expect(prediction.scoredAt).toBeNull()
   })
 
+  it.each(['settled', 'void'])('supports the %s prediction state', async (status) => {
+    const prediction = await Prediction.create({ ...basePrediction(), status })
+    expect(prediction.status).toBe(status)
+  })
+
   it('has the unique prediction index and leaderboard index', async () => {
     const indexes = await Prediction.collection.indexes()
 

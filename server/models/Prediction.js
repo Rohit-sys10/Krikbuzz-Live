@@ -1,7 +1,7 @@
 import mongoose from 'mongoose'
 
 export const PREDICTION_BUCKETS = ['0-5', '6-10', '11+']
-export const PREDICTION_STATUSES = ['pending', 'scored']
+export const PREDICTION_STATUSES = ['pending', 'settled', 'void', 'scored']
 
 const predictionSchema = new mongoose.Schema(
   {

@@ -172,6 +172,8 @@ const matchSchema = new mongoose.Schema(
     legalBalls: integerField({ defaultValue: 0 }),
     // Delivery attempts in the current over; reset after each completed over.
     deliveryAttempts: integerField({ defaultValue: 0 }),
+    // Incremented transactionally to serialize prediction submissions with deliveries.
+    predictionWriteVersion: integerField({ defaultValue: 0 }),
     lastSeq: integerField({ defaultValue: 0 }),
     maxOvers: integerField({ min: 1, defaultValue: 5 }),
     striker: { type: playerRefSchema, default: null },

@@ -10,6 +10,7 @@ import {
   resumeSimulator,
   simulateMatch,
 } from '../controllers/match.controller.js'
+import { createPrediction, getUserPredictions } from '../controllers/prediction.controller.js'
 import { authenticate, authorize } from '../middleware/auth.js'
 import { validateBody, validateParams, validateQuery } from '../middleware/validate.js'
 import {
@@ -18,10 +19,26 @@ import {
   sinceQuerySchema,
   viewerBodySchema,
 } from '../validators/match.validator.js'
+import { predictionBodySchema } from '../validators/prediction.validator.js'
 
 export const matchRouter = Router()
 
 matchRouter.get('/', getMatches)
+matchRouter.get(
+  '/:id/predictions',
+  authenticate,
+  authorize('fan'),
+  validateParams(matchIdParamsSchema),
+  getUserPredictions,
+)
+matchRouter.post(
+  '/:id/predictions',
+  authenticate,
+  authorize('fan'),
+  validateParams(matchIdParamsSchema),
+  validateBody(predictionBodySchema),
+  createPrediction,
+)
 matchRouter.get(
   '/:id/storage',
   authenticate,
