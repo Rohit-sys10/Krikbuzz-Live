@@ -4,6 +4,7 @@ import { fetchBallsAfter, fetchMatches, registerMatchViewer } from '../services/
 import { createMatchWebSocket } from '../services/matchWebSocket.js'
 import { buildMatchWebSocketUrl } from '../services/matchApi.js'
 import { MAX_RECENT_BALLS, useMatchStore } from '../stores/matchStore.js'
+import { useChatStore } from '../stores/chatStore.js'
 import { getApiErrorMessage } from '../utils/format.js'
 
 const INITIAL_RETRY_DELAY_MS = 500
@@ -18,6 +19,7 @@ export function useMatchSync() {
   const tracksViewer = pathname === '/dashboard' || pathname.startsWith('/matches/')
 
   useEffect(() => {
+    useChatStore.getState().activate(tracksViewer ? activeMatchId : null)
     let disposed = false
     let reconnectTimer = null
     let currentConnection = null
@@ -146,6 +148,7 @@ export function useMatchSync() {
           store.advanceLastAppliedSeq(event.seq)
           store.syncPredictionWindow(activeMatchId, event.predictionWindow)
           store.syncSucceeded()
+          if (tracksViewer) void useChatStore.getState().refresh(activeMatchId)
           retryAttempts = 0
           clearReconnect()
         },
@@ -165,6 +168,11 @@ export function useMatchSync() {
         onPredictionWindow: (event) => {
           if (disposed || event.matchId !== activeMatchId) return
           useMatchStore.getState().setPredictionWindow(activeMatchId, event)
+        },
+        onChat: (event) => {
+          if (!disposed && tracksViewer && event.matchId === activeMatchId) {
+            useChatStore.getState().receive(activeMatchId, event.message)
+          }
         },
         onClose: (event) => {
           if (intentionalClose) {

@@ -82,7 +82,7 @@ export function InteractionPanel({
           hidden={activeTab !== 'chat'}
           className="p-4 sm:p-5"
         >
-          <FanChat />
+          <FanChat visible={!collapsed && activeTab === 'chat'} />
         </div>
         <div
           id="interaction-panel-ask"

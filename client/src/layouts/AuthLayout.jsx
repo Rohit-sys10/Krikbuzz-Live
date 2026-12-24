@@ -91,7 +91,7 @@ export function AuthLayout({ children }) {
             </p>
             <p className="mt-4 max-w-md text-pretty text-base leading-relaxed text-muted">
               Follow the demo match with its synchronized score, innings, player figures and
-              ball-by-ball history. Predictions, chat and AI features are not connected yet.
+              ball-by-ball history. Sign in to make predictions and join Fan Chat.
             </p>
           </div>
           <MatchSnapshotCard />

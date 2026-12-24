@@ -16,6 +16,7 @@ export function createApp({ moderateChat } = {}) {
       origin: env.clientUrls,
       methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
       allowedHeaders: ['Content-Type', 'Authorization'],
+      exposedHeaders: ['Retry-After'],
       maxAge: 600,
     }),
   )

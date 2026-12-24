@@ -7,6 +7,7 @@ import { ChatMessage } from '../../models/ChatMessage.js'
 import { Match } from '../../models/Match.js'
 import { User } from '../../models/User.js'
 import { readAiConfig } from '../../config/ai.js'
+import { env } from '../../config/env.js'
 import { createAiService } from '../../services/ai.service.js'
 import { initializeDemoMatch, processDelivery } from '../../services/match.service.js'
 import { createWebSocketServer } from '../../services/websocket.service.js'
@@ -85,8 +86,10 @@ it('rate limits across matches for the authenticated sender before moderation', 
   const accepted = await Promise.all(Array.from({ length: 5 }, () => post('Hello')))
   expect(accepted.map(({ status }) => status)).toEqual([201, 201, 201, 201, 201])
   const limited = await post('Hello', { path: '/api/matches/other/chat' })
+    .set('Origin', env.clientUrls[0])
   expect(limited.status).toBe(429)
   expect(Number(limited.headers['retry-after'])).toBeGreaterThan(0)
+  expect(limited.headers['access-control-expose-headers']).toBe('Retry-After')
   expect(moderateChat).toHaveBeenCalledTimes(5)
   expect(await ChatMessage.countDocuments()).toBe(5)
 })
@@ -178,8 +181,9 @@ it('persists once with the authenticated sender before broadcasting outside ball
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
   try {
     const demo = watchChat(server, 'demo')
+    const peer = watchChat(server, 'demo')
     const other = watchChat(server, 'other')
-    await Promise.all([demo.seen('sync'), other.seen('sync')])
+    await Promise.all([demo.seen('sync'), peer.seen('sync'), other.seen('sync')])
     const response = await post('  Good over!  ', {
       target: server,
       extra: { user: 'spoofed', createdAt: 'spoofed', moderationStatus: 'blocked' },
@@ -187,6 +191,7 @@ it('persists once with the authenticated sender before broadcasting outside ball
     expect(response.status).toBe(201)
     const event = await demo.seen('chat')
     expect(event).toEqual({ type: 'chat', matchId: 'demo', message: response.body.message })
+    expect(await peer.seen('chat')).toEqual(event)
     const saved = await ChatMessage.findById(event.message.id).lean()
     expect(saved).toMatchObject({
       user: user._id, match: match._id, text: 'Good over!', moderationStatus: 'approved',

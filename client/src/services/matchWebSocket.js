@@ -6,6 +6,7 @@ export function createMatchWebSocket({
   onSimulator,
   onLeaderboard,
   onPredictionWindow,
+  onChat,
   onClose,
   onError,
 }) {
@@ -34,6 +35,7 @@ export function createMatchWebSocket({
       else if (event.type === 'simulator') onSimulator?.(event)
       else if (event.type === 'leaderboard') onLeaderboard?.(event)
       else if (event.type === 'prediction-window') onPredictionWindow?.(event)
+      else if (event.type === 'chat') onChat?.(event)
     } catch (error) {
       onError?.(error)
     }
