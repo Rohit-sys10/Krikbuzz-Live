@@ -144,6 +144,14 @@ export function createWebSocketServer(httpServer, {
         continue
       }
       try {
+        if (event?.type === 'chat') {
+          // Chat has its own history endpoint and never enters the ball replay buffer.
+          if (socket.bufferedAmount <= backpressureBytes) {
+            socket.send(payload)
+            sent += 1
+          }
+          continue
+        }
         if (socket.replaying) {
           if (event?.type === 'simulator') {
             if (socket.pendingEvents.size >= MAX_PENDING_EVENTS) {

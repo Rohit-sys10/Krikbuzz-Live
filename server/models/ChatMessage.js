@@ -26,5 +26,6 @@ const chatMessageSchema = new mongoose.Schema(
 
 // Chronological retrieval of a match's messages.
 chatMessageSchema.index({ match: 1, createdAt: 1, _id: 1 })
+chatMessageSchema.index({ match: 1, moderationStatus: 1, createdAt: -1, _id: -1 })
 
 export const ChatMessage = mongoose.model('ChatMessage', chatMessageSchema)

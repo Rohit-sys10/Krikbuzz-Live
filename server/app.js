@@ -3,9 +3,10 @@ import cors from 'cors'
 import helmet from 'helmet'
 import { env } from './config/env.js'
 import { apiRouter } from './routes/index.js'
+import { createChatRouter } from './routes/chat.routes.js'
 import { errorHandler, notFound } from './middleware/error.js'
 
-export function createApp() {
+export function createApp({ moderateChat } = {}) {
   const app = express()
 
   app.disable('x-powered-by')
@@ -20,6 +21,7 @@ export function createApp() {
   )
   app.use(express.json({ limit: '10kb' }))
 
+  app.use('/api/matches', createChatRouter({ moderateChat }))
   app.use('/api', apiRouter)
 
   app.use(notFound)
