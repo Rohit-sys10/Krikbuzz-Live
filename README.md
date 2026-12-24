@@ -7,9 +7,9 @@ a production-shaped MERN stack.
 > **Implemented:** Express API, MongoDB models, pure cricket rules engine, transactional match
 > service, single-instance automatic demo simulator, match discovery/replay/admin simulation REST
 > endpoints, WebSocket live/replay delivery, the synchronized protected dashboard, JWT auth, role
-> checks and admin provisioning. Prediction scoring, leaderboard, fan chat, Ask the Match and AI
-> remain future work;
-> their dashboard sections are honest disabled or empty states.
+> checks and admin provisioning. Prediction submission, server-side over locking and settlement,
+> restart recovery, the cross-cycle leaderboard and their dashboard integrations are implemented.
+> Fan chat, Ask the Match and AI remain future work with honest disabled or empty states.
 
 ## Tech stack
 
@@ -317,6 +317,44 @@ requests receive `401`, fans receive `403`, and unknown matches receive `404`. A
 returns `{ "event", "scoreboard", "transition" }`. The generated outcome is committed through the
 same transaction path as the automatic simulator; requests are serialized with automatic ticks.
 
+### Prediction API
+
+`POST /api/matches/:id/predictions` requires a fan Bearer token and accepts exactly:
+
+```json
+{ "innings": 1, "over": 1, "bucket": "6-10" }
+```
+
+`bucket` is one of `"0-5"`, `"6-10"` or `"11+"`; `innings` is 1 or 2 and `over` is a positive
+integer. A successful response is `201 { "prediction": ... }` with the persisted cycle, prediction,
+status and settlement fields. `GET /api/matches/:id/predictions` uses the same fan authorization and
+returns only the authenticated user's records. Invalid bodies return `400`; unauthenticated and
+non-fan callers receive `401` and `403`; unknown matches return `404`.
+
+Eligibility is derived from the persisted match. Over 1 is open when the match/innings initializes;
+the first over of a later innings opens immediately after its innings transition. The eligible over
+locks at its first delivery attempt, including a wide or no-ball. A transaction writes the Match
+document for prediction submission, serializing acceptance against delivery transactions. Past,
+started and unsupported future overs return `409`.
+
+Settlement sums persisted `Ball.totalRuns` for the over, including extras. Six legal deliveries end
+an ordinary over; an innings-ending shortened over settles against its final partial total. Totals
+0-5, 6-10 and 11+ map to the corresponding buckets; exact predictions score 10, adjacent buckets
+score 3 and non-adjacent predictions score 0. Pending records with no recoverable final result are
+voided; startup recovery settles closed overs from stored balls/archives and only updates pending
+records, so retries do not award points twice. The unique user+match+cycle+innings+over index allows
+one submission per fan in each demo cycle without replacing history.
+
+### `GET /api/matches/:id/leaderboard`
+
+Publicly returns `{ "matchId", "leaderboard": [...] }` across all match cycles. Entries include
+rank, `{ "id", "name" }`, total points, prediction count and correct-prediction count; private user
+fields are omitted. Ordering is total points, correct count, prediction count, case-insensitive
+fan name, then user ID. Empty matches return an empty array. A minimal match-scoped WebSocket
+`leaderboard` marker follows successful settlement; clients fetch the authoritative REST result
+after a marker or reconnect. `prediction-window` events and reconnect sync publish server-derived
+eligibility without a ball sequence number.
+
 ## Frontend routes
 
 | Route         | Access                                | Purpose                                     |
@@ -333,8 +371,10 @@ same transaction path as the automatic simulator; requests are serialized with a
 
 The dashboard retains its original layout and scroll-linked sections: `Live Match`, `Scorecard`,
 `Ball-by-Ball Commentary`, `Predictions`, `Leaderboard`, `Match Interaction` (Fan Chat + Ask the
-Match tabs) and `Administrator Controls` (rendered only for administrators). The match panels use
-the live API; unfinished feature sections show disabled or empty states instead of sample activity.
+Match tabs) and `Administrator Controls` (rendered only for administrators). The prediction card
+uses the authenticated tab user's persisted predictions and authoritative prediction-window events;
+the leaderboard card renders public API rankings. Fan Chat and Ask the Match remain honest empty or
+disabled states.
 
 Desktop uses consistent 65/35 grid rows: live scoreboard with predictions, scorecard with
 leaderboard, then commentary with match interaction. Mobile stacks those same cards into one column;
@@ -364,7 +404,8 @@ All score numerals use `tabular-nums`.
 ## Testing and build checks
 
 ```bash
-cd server && npm test       # Vitest + Supertest, 115 tests
+cd server && npm test       # Vitest + Supertest, 170 tests
+cd client && npm test       # Vitest, 19 tests
 cd client && npm run build  # Vite production build
 ```
 
@@ -382,43 +423,46 @@ transitions, archive integrity/retry and replay across archive boundaries; match
 tests cover public projections, bounded history, authorization, viewer heartbeats, storage reporting,
 delivery persistence and cycle continuity. Simulator unit tests cover weights, idempotent
 pause/resume, idle behavior and manual-pause precedence. Dashboard presentation tests cover current /
-previous-over selection, grouping and one-based delivery notation. The client package has no lint or test script configured; its production build is the available
-automated check. Module 2.5 browser smoke checks were performed at 1440px desktop and 390px mobile
-for paired card alignment, mobile overflow, expandable commentary and simulator controls.
+previous-over selection, grouping and one-based delivery notation. Prediction integration tests
+cover fan authorization, all buckets, duplicate and concurrent submissions, locking on legal and
+illegal first deliveries, race with over start, cycle identity, extras, shortened overs, conditional
+settlement/recovery and privacy-safe leaderboard ranking. WebSocket tests cover multi-client ball,
+prediction-window and leaderboard events plus replay/reconnect ordering. Client tests verify API
+contracts, tab-local auth, stale-window rejection and keeping non-ball events out of ball sequences.
+The WebSocket load script is opt-in and targets a configured local/authorized server; it was not run
+as part of this test suite. Vite reports the existing advisory for the >500 kB JavaScript chunk.
 
 ## Frontend match synchronization
 
-The app-level synchronizer fetches the match snapshot, then replays deliveries after the last
-applied sequence every 2.5 seconds using the existing Axios instance. Dashboard viewers also send a
-stable heartbeat for development idle-pause handling. A Zustand match store
+The app-level synchronizer fetches the match snapshot and replays deliveries after the last
+applied sequence over one match-scoped native WebSocket, reconnecting with REST recovery as needed.
+Dashboard viewers also send a stable heartbeat for development idle-pause handling. A Zustand match store
 deduplicates by `matchId + seq`, keeps snapshots monotonic across cycles, and retains only the latest
 60 deliveries for rendering; older commentary is fetched in bounded pages only when expanded. The
 backend retains replay continuity across live and compressed archive batches. The dashboard scoreboard,
 mobile bar, current over, scorecards, previous-innings summary and ball feed all read this same
-state. Failed requests retain the last snapshot with an explicit reconnecting/stale message and
-retry action; no static score fallback is used. `/matches/:matchId` redirects to the protected
-`/dashboard` route. Admin-triggered and automatic deliveries share the server processing path.
+state. The store also holds the authoritative prediction window and feature-refresh revisions;
+prediction records stay in component state scoped to the current tab user. Prediction-window and
+leaderboard messages do not advance ball sequences. Leaderboard state is recovered from REST on a
+marker or reconnect; no per-ball polling is used. Failed requests retain the last snapshot with an
+explicit reconnecting/stale message and retry action; no static score fallback is used.
+`/matches/:matchId` redirects to the protected `/dashboard` route. Admin-triggered and automatic
+deliveries share the server processing path.
 
 ## Authentication storage trade-off
 
-The JWT and user profile are stored in `localStorage` through the Zustand store, so sessions
-survive refreshes and work with the separate Express API. **Trade-off:** `localStorage` is readable
-by JavaScript, so an XSS bug could steal the token. Mitigations in this phase: short-lived
-credentials are avoided (7-day JWT is configurable), React escapes rendered text by default, the
-token is only attached to API requests by the Axios interceptor, and 401 responses clear the
-session. For a production hardening pass, move to an httpOnly + `Secure` + `SameSite` cookie with a
-CSRF strategy; the `services/api.js` boundary is the single place to change.
+The JWT and user profile are stored in tab-local `sessionStorage` through the Zustand store; Axios
+reads the active tab's token for each request. Separate tabs therefore retain independent fan/admin
+sessions, and a 401 only clears the matching tab session. **Trade-off:** `sessionStorage` remains
+JavaScript-readable, so an XSS bug could steal the token. Production hardening should use an
+httpOnly + `Secure` + `SameSite` cookie with a CSRF strategy; `services/api.js` is the single request
+boundary.
 
 ## Intentionally deferred
 
 - Additional simulator owners / distributed coordination (one simulator-owning backend instance only)
-- WebSocket endpoint `/ws?matchId=demo&since=sequence` (`type: "ball"` events with increasing `seq`)
-- Development-only administrator pause/resume controls and bounded opt-in ball archival are
-  implemented; distributed simulator ownership remains unsupported.
-- Prediction submission, server-side locking and scoring (10 / 3 / 0 points)
-- Leaderboard API and full-page table
-- Fan chat persistence, AI moderation and rate limiting
-- Ask the Match AI answers (verified match data vs. unsupported questions)
+- Fan chat persistence, moderation and rate limiting
+- Ask the Match verified-data Q&A
 - AI commentary generation workers and full commentary page
 - Refresh tokens, auth rate limiting, password reset
 
@@ -426,22 +470,20 @@ CSRF strategy; the `services/api.js` boundary is the single place to change.
 
 - Development without `MONGODB_URI` uses a throwaway in-memory database; restart resets accounts.
 - `/dashboard` is the authenticated live match centre; `/matches/:matchId` redirects to it.
-- Polling is temporary until Module 3 WebSocket delivery. Only one simulator-owning backend is
-  supported; deployment must not run multiple automatic simulator instances for the same database.
+- Only one simulator-owning backend is supported; deployment must not run multiple automatic
+  simulator instances for the same database.
 - Archival is disabled by default and currently targets completed demo cycles; enable it explicitly
   only after validating the deployment database and its transaction support.
 - No refresh-token rotation; when the JWT expires the fan signs in again.
 - Auth endpoints have validation but no rate limiting yet.
-- Prediction, leaderboard, chat and Ask the Match sections remain disabled/empty until their
-  respective APIs are implemented.
+- Chat and Ask the Match remain disabled/empty until their respective APIs are implemented.
 
 ## Suggested next module
 
-**Module 3 — WebSocket/replay integration**: attach the WebSocket server to the exported HTTP
-server in `server.js`, replay from each client's last `seq` using the existing
-`GET /api/matches/:id/balls?since=sequence` contract, and publish committed Ball events only after
-the match transaction succeeds. Keep the REST scoreboard snapshot as the initial synchronization
-source and retain polling as a fallback only if the next module requires it.
+**Next feature work:** implement chat moderation or Ask the Match as separate modules. Prediction
+submission, locking, settlement, leaderboard aggregation and their dashboard integration are
+complete; preserve the single WebSocket synchronizer and existing API contracts when extending
+feature panels.
 
 See [ARCHITECTURE.md](./ARCHITECTURE.md) for data model conventions, auth design, request flow and
-the Module 3 integration boundary.
+the implemented Module 3/4 contracts.

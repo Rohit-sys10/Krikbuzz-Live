@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import request from 'supertest'
 import { createApp } from '../../app.js'
+import { Ball } from '../../models/Ball.js'
 import { Match } from '../../models/Match.js'
 import { Prediction } from '../../models/Prediction.js'
 import { User } from '../../models/User.js'
@@ -88,6 +89,13 @@ describe('match predictions', () => {
     expect(otherPredictions.body.predictions).toEqual([])
   })
 
+  it.each(['0-5', '6-10', '11+'])('accepts the supported bucket %s', async (bucket) => {
+    const response = await predictionRequest(fanToken, { innings: 1, over: 1, bucket })
+
+    expect(response.status).toBe(201)
+    expect(response.body.prediction).toMatchObject({ bucket, status: 'pending' })
+  })
+
   it('rejects unsupported buckets and malformed innings or over values', async () => {
     for (const body of [
       { innings: 1, over: 1, bucket: '12+' },
@@ -112,6 +120,16 @@ describe('match predictions', () => {
     expect(await Prediction.countDocuments()).toBe(0)
   })
 
+  it('requires a valid Bearer session and the fan role for personal retrieval', async () => {
+    const anonymous = await request(app).get('/api/matches/demo/predictions')
+    const admin = await request(app)
+      .get('/api/matches/demo/predictions')
+      .set('Authorization', `Bearer ${adminToken}`)
+
+    expect(anonymous.status).toBe(401)
+    expect(admin.status).toBe(403)
+  })
+
   it('returns not found for a nonexistent match', async () => {
     const response = await request(app)
       .post('/api/matches/missing/predictions')
@@ -131,14 +149,24 @@ describe('match predictions', () => {
     expect(await Prediction.countDocuments()).toBe(1)
   })
 
-  it('locks the over on its first attempt, including a wide', async () => {
-    await processDelivery('demo', { batRuns: 0, extras: 1, extraType: 'wide' })
+  it.each(['wide', 'no-ball'])('locks the over on its first %s attempt', async (extraType) => {
+    await processDelivery('demo', { batRuns: 0, extras: 1, extraType })
 
     const response = await predictionRequest()
     const match = await Match.findOne({ matchId: 'demo' }).lean()
     expect(response.status).toBe(409)
     expect(response.body.error.code).toBe('PREDICTION_OVER_LOCKED')
     expect(match).toMatchObject({ legalBalls: 0, deliveryAttempts: 1 })
+    expect(await Prediction.countDocuments()).toBe(0)
+  })
+
+  it('locks the over on its first legal delivery', async () => {
+    await processDelivery('demo', { batRuns: 0 })
+
+    const response = await predictionRequest()
+
+    expect(response.status).toBe(409)
+    expect(response.body.error.code).toBe('PREDICTION_OVER_LOCKED')
     expect(await Prediction.countDocuments()).toBe(0)
   })
 
@@ -295,6 +323,20 @@ describe('match predictions', () => {
       ['11+', 11, '11+', 10, 'settled'],
       ['6-10', 11, '11+', 3, 'settled'],
     ])
+    expect(result.event.scoreAfter.legalBalls).toBe(6)
+    expect(await Ball.countDocuments({
+      matchId: 'demo',
+      cycle: 1,
+      innings: 1,
+      over: 1,
+    })).toBe(8)
+    expect(await Ball.countDocuments({
+      matchId: 'demo',
+      cycle: 1,
+      innings: 1,
+      over: 1,
+      isLegal: true,
+    })).toBe(6)
     const userPredictions = await request(app)
       .get('/api/matches/demo/predictions')
       .set('Authorization', `Bearer ${fanToken}`)

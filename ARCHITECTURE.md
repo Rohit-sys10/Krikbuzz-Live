@@ -129,8 +129,8 @@ development-only `SIMULATOR_MANUAL_CONTROLS`, `SIMULATOR_START_PAUSED`, `SIMULAT
 `BALL_ARCHIVE_ENABLED` (default false), `BALL_RETENTION_HOURS` (default 24) and
 `BALL_ARCHIVE_INTERVAL_MS` are validated in `config/env.js`. Production/competition mode forces the
 simulator on and disables idle pause and manual controls; test mode disables automatic simulation.
-The match REST routes are described in section 5. Module 3.1 adds an attached native `ws`
-WebSocket transport for live ball events; historical replay remains part of Module 3.2.
+The match REST routes are described in section 5. The attached native `ws` transport publishes
+committed live ball events and replays historical deliveries using the persisted sequence cursor.
 
 ### Cricket rules engine
 
@@ -186,14 +186,35 @@ queries do not filter by status; no index-drop migration is run automatically ag
 
 ### Prediction
 
-`user` (ref), `match` (ref), `cycle`, `innings`, `over`, `predictedBucket`, `actualBucket`
-(`0-5 | 6-10 | 11+`), `points` (>= 0), `status` (`pending | scored`), `submittedAt`, `scoredAt`.
+`user` (ref), `match` (ref), `cycle`, `innings`, `over`, `predictedBucket`, `actualRuns`,
+`actualBucket` (`0-5 | 6-10 | 11+`), `points` (>= 0), `status`
+(`pending | settled | void`, with legacy `scored` records accepted), `submittedAt`, `scoredAt`.
 
 Indexes:
 - `{ user: 1, match: 1, cycle: 1, innings: 1, over: 1 }` **unique** — one prediction per user,
   match cycle, innings and over. Different users, overs or cycles are allowed.
-- `{ match: 1, cycle: 1, innings: 1, over: 1 }` — find all predictions awaiting scoring.
-- `{ match: 1, cycle: 1, points: -1 }` — leaderboard aggregation.
+- `{ match: 1, cycle: 1, innings: 1, over: 1 }` — find predictions for an over and pending recovery.
+- `{ match: 1, cycle: 1, points: -1 }` — match-prefixed leaderboard aggregation.
+
+The API accepts only `0-5`, `6-10` and `11+`. Over 1 is eligible at match/innings initialization;
+the first over of a later innings becomes eligible immediately after the innings transition. The
+server derives the eligible over from persisted `legalBalls` and locks it when `deliveryAttempts`
+becomes nonzero, including a wide or no-ball. Submission transactionally writes the Match document
+to serialize with delivery transactions. The unique index includes cycle and innings so retained
+demo-cycle records do not block later submissions.
+
+Settlement runs in the authoritative delivery transaction only at over or innings completion. It
+sums persisted `Ball.totalRuns`, so wides and no-balls count toward the over while remaining illegal
+deliveries. Six legal deliveries complete an ordinary over; a valid innings-ending partial over is
+settled against its final total. Exact, adjacent and non-adjacent buckets score 10, 3 and 0 points.
+Settlement updates only pending records, making retries idempotent; startup recovery settles
+recoverable completed overs and voids incomplete records without a final result.
+
+The leaderboard endpoint aggregates settled (and legacy scored) predictions across every cycle,
+projects only fan ID/name, and breaks ties by total points, correct count, prediction count,
+case-insensitive name, then user ID. Delivery processing broadcasts only a small leaderboard marker
+after a settlement; it does not calculate rankings or run a leaderboard query per ball. Clients
+retrieve authoritative rankings from REST on a marker or reconnect.
 
 ### ChatMessage
 
@@ -243,14 +264,12 @@ authorize(...roles) : checks req.user.role server-side → 403 FORBIDDEN
   responses use `toPublicProfile()` (no hash, no `__v`). Match controllers separately whitelist
   scoreboard and event fields, including only public team/player display fields (`id`, `name`,
   `shortName`, `battingOrder`) and excluding MongoDB internals and other squad metadata.
-- **Client session**: Zustand keeps `{ token, user, status }`; token/user mirror into
-  `localStorage` (`krikbuzz.token`, `krikbuzz.user`). On load, `restoreSession()` calls
-  `/api/auth/me` before protected routes render. `services/api.js` is the single choke point for
-  adding the Bearer header and reacting to `401` (auth form attempts excluded so form errors don't
-  trigger a global logout).
-- **Storage trade-off**: `localStorage` is XSS-readable. It is a practical, portable choice for a
-  token-based SPA + separate API and is documented in the README; production hardening should move
-  to httpOnly `Secure` `SameSite` cookies plus CSRF protection.
+- **Client session**: Zustand keeps `{ token, user, status }` in tab-local `sessionStorage`
+  (`krikbuzz.token`, `krikbuzz.user`). On load, `restoreSession()` calls `/api/auth/me` before
+  protected routes render. `services/api.js` reads the current tab token for each request and only
+  clears that tab on a matching `401`; authentication form attempts do not trigger global logout.
+- **Storage trade-off**: `sessionStorage` is XSS-readable. Production hardening should move to
+  httpOnly `Secure` `SameSite` cookies plus CSRF protection.
 
 ## 5. Match REST contracts and future API compatibility
 
@@ -268,19 +287,22 @@ scoring logic or access models directly from route handlers.
 | `POST /api/matches/:id/simulator/pause` / `resume` | Implemented; administrator-only development controls; disabled in production/competition mode. |
 | `GET /api/matches/:id/storage`                     | Implemented; administrator-only on-demand database/ball storage and bounded gzip report. |
 | `POST /api/matches/:id/simulate`                   | Implemented; Bearer auth + database role check; one generated delivery through the serialized simulator and transactional match service; disabled in production/competition mode. |
-| `POST /api/matches/:id/predictions`                 | Future; `authenticate`, unique prediction index enforces one per over; server-side lock and 10/3/0 points. |
-| `GET /api/matches/:id/leaderboard`                  | Future; aggregation on the `Prediction` index `{ match, cycle, points: -1 }`. |
+| `POST /api/matches/:id/predictions`                 | Implemented; fan Bearer auth; body `{ innings, over, bucket }`; cycle/innings-scoped uniqueness and transaction-serialized prediction window. |
+| `GET /api/matches/:id/predictions`                  | Implemented; fan Bearer auth; returns only the caller's persisted predictions. |
+| `GET /api/matches/:id/leaderboard`                  | Implemented; public all-cycle aggregate with deterministic ties and privacy-safe fan projection. |
 | `POST /api/matches/:id/chat`                        | Future; authenticated, 280-character limit, moderation and rate limiting. |
 | `POST /api/matches/:id/ask`                         | Future; read verified stored match data and refuse unsupported questions. |
-| `GET /ws?matchId=demo&since=sequence`               | Module 3.1/3.2; attached native `ws` transport publishes committed ball events, replays archived/live balls after the cursor in bounded batches, and merges/deduplicates buffered live events using the sequence high-watermark. |
+| `GET /ws?matchId=demo&since=sequence`               | Implemented; attached native `ws` transport publishes committed ball events, replays archived/live balls after the cursor in bounded batches, and merges/deduplicates buffered live events using the sequence high-watermark. |
 
 All successful response projections omit MongoDB `_id`/`__v` and unrelated database fields. Match
 snapshots include only the team/player fields needed to identify scorecard rows; no role or bowling
 metadata is exposed. `GET /api/matches/:id/balls` returns an empty list when nothing follows the
 cursor; history remains replayable across innings, process restarts, cycles and opt-in archival.
 `Ball.seq` is strictly increasing across cycles, so the existing replay endpoint supplies the
-cursor-based synchronization primitive for Module 3. There is no current WebSocket implementation
-or one-second push guarantee.
+cursor-based synchronization primitive. WebSocket `ball` events retain strictly increasing
+sequences; `prediction-window`, `leaderboard` and simulator events are sequence-free and are never
+applied as ball events. Reconnect sync includes the current prediction window; leaderboard state is
+reloaded from REST.
 
 ## 6. Frontend architecture
 
@@ -317,7 +339,8 @@ App.jsx: restoreSession() once + one app-level useMatchSync()
   REST recovery replace the former 2.5-second polling loop.
 - **Authoritative store** (`stores/matchStore.js`) owns active match ID, current snapshot, ordered
   recent balls (maximum 60), on-demand older pages, simulator status, last applied sequence and
-  sync/loading/error state. Events are deduplicated by `matchId + seq`; snapshots older by
+  sync/loading/error state, plus the authoritative prediction window and feature refresh revisions.
+  Events are deduplicated by `matchId + seq`; snapshots older by
   `(cycle, lastSeq)` are rejected. Sequence numbers remain monotonic across innings, cycles and page
   navigation. A stale snapshot remains visible after request failure with an explicit reconnecting
   state; no fixture score is used.
@@ -339,26 +362,31 @@ App.jsx: restoreSession() once + one app-level useMatchSync()
   status, development-only pause/resume and controlled delivery. Pause/resume status is reflected in
   the authoritative match store; backend role checks and competition-mode restrictions are
   authoritative.
+- **Prediction UI** (`components/PredictionCard.jsx`) fetches authenticated predictions using the
+  active tab's session, submits only for the server-provided window, and restores pending/settled/
+  void results after refresh or WebSocket reconnect. `MiniLeaderboard` fetches public rankings and
+  refreshes after leaderboard markers. Request generations prevent stale responses from replacing
+  newer feature state; no additional socket or polling loop is created.
 - **DashboardPage** composes feature components and owns only interaction state (active tab,
   collapsed) and section navigation:
   - Layout: a two-column CSS grid ≥1024px pairs Scoreboard with PredictionCard, PlayerStats with
-    the honest empty Leaderboard, and CommentaryFeed with Match Interaction. Cards stretch to align
+    MiniLeaderboard, and CommentaryFeed with Match Interaction. Cards stretch to align
     row boundaries. `<1024px` uses one column with natural independent card heights and mobile
     stacking: MobileScoreBar → MatchStatusBar → Scoreboard → PredictionCard → PlayerStats →
     Leaderboard → CommentaryFeed → Match Interaction → AdminControls.
   - Navigation: buttons call `scrollToSection(id)` (respects `prefers-reduced-motion`); Fan Chat /
     Ask items open the interaction panel on the matching tab and expand it; MobileNavigation
     mirrors primary actions with a fixed bottom bar and `padding-bottom` reserved on `<main>`.
-- **Unimplemented feature panels**: Predictions, leaderboard, Fan Chat and Ask the Match retain
-  their dashboard sections but show disabled or empty states; they contain no fabricated sample
-  rankings, messages, answers or prediction windows.
+- **Unimplemented feature panels**: Fan Chat and Ask the Match retain their dashboard sections
+  with honest disabled or empty states; they contain no fabricated messages or answers.
 - **Component inventory**: `Navbar`, `MobileNavigation`, `AuthForm`, `ProtectedRoute`,
   `MatchStatusBar`, `MobileScoreBar`, `Scoreboard`, `PlayerStats`, `CurrentOver`, `CommentaryFeed`,
   `InteractionPanel`, `FanChat`, `AskMatch`, `PredictionCard`, `MiniLeaderboard`, `StatusBadge`,
   plus small shared pieces (`Logo`, `TeamBadge`, `SectionCard`, `AdminControls`).
-- **WebSocket replacement boundary**: Module 3 can replace `useMatchSync`'s polling loop while
-  keeping the match store and presentation adapter. Current components receive no static live-score
-  fixture; full historical replay remains on the backend, while the UI bounds rendered events.
+- **WebSocket event boundary**: `useMatchSync` maintains one match-scoped native connection.
+  `matchStore.applyLiveBallEvent` processes only `type: "ball"` messages; prediction-window and
+  leaderboard markers trigger feature refreshes without touching ball sequence state. Full
+  historical replay remains on the backend, while the UI bounds rendered events.
 
 ## 7. Design system implementation
 
