@@ -11,13 +11,16 @@ function mergeScoreboard(current, scoreboard) {
   return { ...current, ...scoreboard, overs: scoreboard.overs ?? formatOvers(scoreboard.legalBalls ?? current.legalBalls) }
 }
 
-export const useMatchStore = create((set) => ({
+export const useMatchStore = create((set, get) => ({
   activeMatchId: 'demo',
   currentMatch: null,
   recentBalls: [],
   historyBalls: [],
   historyHasMore: null,
   simulatorStatus: null,
+  predictionWindow: null,
+  predictionRefreshRevision: 0,
+  leaderboardRefreshRevision: 0,
   lastAppliedSeq: 0,
   syncStatus: 'loading',
   isSyncing: false,
@@ -36,6 +39,9 @@ export const useMatchStore = create((set) => ({
         historyBalls: [],
         historyHasMore: null,
         simulatorStatus: null,
+        predictionWindow: null,
+        predictionRefreshRevision: state.predictionRefreshRevision + 1,
+        leaderboardRefreshRevision: state.leaderboardRefreshRevision + 1,
         lastAppliedSeq: 0,
         syncStatus: 'loading',
         isSyncing: false,
@@ -58,6 +64,69 @@ export const useMatchStore = create((set) => ({
       }
       return { currentMatch: snapshot }
     })
+  },
+
+  setPredictionWindow(matchId, window) {
+    if (
+      typeof matchId !== 'string' ||
+      !Number.isSafeInteger(window?.cycle) ||
+      window.cycle < 1 ||
+      !Number.isSafeInteger(window?.innings) ||
+      window.innings < 1 ||
+      !Number.isSafeInteger(window?.over) ||
+      window.over < 1 ||
+      typeof window?.open !== 'boolean'
+    ) {
+      return
+    }
+
+    set((state) => {
+      if (matchId !== state.activeMatchId) return state
+      const current = state.predictionWindow
+      if (current) {
+        const incomingKey = [window.cycle, window.innings, window.over]
+        const currentKey = [current.cycle, current.innings, current.over]
+        const firstDifference = incomingKey.findIndex((value, index) => value !== currentKey[index])
+        const isOlder =
+          firstDifference >= 0 &&
+          incomingKey[firstDifference] < currentKey[firstDifference]
+        const sameWindow = incomingKey.every((value, index) => value === currentKey[index])
+        if (isOlder || (sameWindow && !current.open && window.open)) return state
+        if (sameWindow && current.open === window.open) return state
+      }
+      return {
+        predictionWindow: {
+          cycle: window.cycle,
+          innings: window.innings,
+          over: window.over,
+          open: window.open,
+        },
+        predictionRefreshRevision: state.predictionRefreshRevision + 1,
+      }
+    })
+  },
+
+  syncPredictionWindow(matchId, window) {
+    get().setPredictionWindow(matchId, window)
+    set((state) => {
+      if (matchId !== state.activeMatchId) return state
+      return {
+        predictionRefreshRevision: state.predictionRefreshRevision + 1,
+        leaderboardRefreshRevision: state.leaderboardRefreshRevision + 1,
+      }
+    })
+  },
+
+  refreshPredictionData(matchId) {
+    set((state) => matchId !== state.activeMatchId
+      ? state
+      : { predictionRefreshRevision: state.predictionRefreshRevision + 1 })
+  },
+
+  refreshLeaderboardData(matchId) {
+    set((state) => matchId !== state.activeMatchId
+      ? state
+      : { leaderboardRefreshRevision: state.leaderboardRefreshRevision + 1 })
   },
 
   applyLiveBallEvent(event) {

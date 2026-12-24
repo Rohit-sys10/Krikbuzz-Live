@@ -40,6 +40,28 @@ export async function fetchMatches({ signal } = {}) {
   return data.matches
 }
 
+export async function fetchUserPredictions(matchId, { signal } = {}) {
+  const encodedMatchId = encodeURIComponent(matchId)
+  const { data } = await api.get(`/matches/${encodedMatchId}/predictions`, { signal })
+  return data.predictions
+}
+
+export async function submitPrediction(matchId, prediction, { signal } = {}) {
+  const encodedMatchId = encodeURIComponent(matchId)
+  const { data } = await api.post(
+    `/matches/${encodedMatchId}/predictions`,
+    prediction,
+    { signal },
+  )
+  return data.prediction
+}
+
+export async function fetchMatchLeaderboard(matchId, { signal } = {}) {
+  const encodedMatchId = encodeURIComponent(matchId)
+  const { data } = await api.get(`/matches/${encodedMatchId}/leaderboard`, { signal })
+  return data.leaderboard
+}
+
 export async function fetchBallsAfter(matchId, since = 0, { signal } = {}) {
   const encodedMatchId = encodeURIComponent(matchId)
   const { data } = await api.get(`/matches/${encodedMatchId}/balls`, {

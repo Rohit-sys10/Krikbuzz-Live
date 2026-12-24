@@ -142,8 +142,10 @@ export function useMatchSync() {
         },
         onSync: (event) => {
           if (disposed || event.matchId !== activeMatchId) return
-          useMatchStore.getState().advanceLastAppliedSeq(event.seq)
-          useMatchStore.getState().syncSucceeded()
+          const store = useMatchStore.getState()
+          store.advanceLastAppliedSeq(event.seq)
+          store.syncPredictionWindow(activeMatchId, event.predictionWindow)
+          store.syncSucceeded()
           retryAttempts = 0
           clearReconnect()
         },
@@ -155,6 +157,14 @@ export function useMatchSync() {
         onSimulator: (event) => {
           if (disposed || event.matchId !== activeMatchId || !event.simulator) return
           useMatchStore.getState().setSimulatorStatus(event.simulator)
+        },
+        onLeaderboard: (event) => {
+          if (disposed || event.matchId !== activeMatchId) return
+          useMatchStore.getState().refreshLeaderboardData(activeMatchId)
+        },
+        onPredictionWindow: (event) => {
+          if (disposed || event.matchId !== activeMatchId) return
+          useMatchStore.getState().setPredictionWindow(activeMatchId, event)
         },
         onClose: (event) => {
           if (intentionalClose) {
