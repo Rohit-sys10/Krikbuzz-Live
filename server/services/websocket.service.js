@@ -3,6 +3,7 @@ import { env } from '../config/env.js'
 import { Match } from '../models/Match.js'
 import { matchIdSchema } from '../validators/match.validator.js'
 import { readArchivedAndLiveBallsAfterPage } from './ballArchive.service.js'
+import { getPredictionWindow } from './prediction.service.js'
 
 const OPEN = WebSocket.OPEN
 const REPLAY_BATCH_SIZE = 500
@@ -371,10 +372,27 @@ export function createWebSocketServer(httpServer, {
 
         socket.replaying = false
         if (socket.readyState !== OPEN) return
+        const currentMatch = await Match.findOne({ matchId: parsed.matchId })
+          .select({
+            matchId: 1,
+            cycle: 1,
+            innings: 1,
+            status: 1,
+            legalBalls: 1,
+            wickets: 1,
+            deliveryAttempts: 1,
+            maxOvers: 1,
+          })
+          .lean()
+        if (!currentMatch) {
+          closeSocket(socket, 1008, 'Match unavailable')
+          return
+        }
         socket.send(JSON.stringify({
           type: 'sync',
           matchId: parsed.matchId,
           seq: socket.latestDelivered,
+          predictionWindow: getPredictionWindow(currentMatch),
         }))
       } catch (error) {
         logger.error?.(`[websocket] Replay failed for match ${parsed.matchId}.`, error)

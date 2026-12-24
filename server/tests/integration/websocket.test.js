@@ -2,6 +2,8 @@ import http from 'node:http'
 import { WebSocket } from 'ws'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { Match } from '../../models/Match.js'
+import { Prediction } from '../../models/Prediction.js'
+import { User } from '../../models/User.js'
 import { initializeDemoMatch, processDelivery } from '../../services/match.service.js'
 import { createWebSocketServer } from '../../services/websocket.service.js'
 import { clearDatabase, startTestDatabase } from '../helpers/testDb.js'
@@ -14,17 +16,34 @@ let baseUrl
 function connect(path) {
   return new Promise((resolve, reject) => {
     const socket = new WebSocket(`${baseUrl}${path}`)
+    socket.syncPromise = new Promise((syncResolve, syncReject) => {
+      const handleMessage = (data) => {
+        try {
+          const event = JSON.parse(data.toString())
+          if (event.type !== 'sync') return
+          socket.syncMessage = event
+          socket.off('message', handleMessage)
+          syncResolve()
+        } catch (error) {
+          socket.off('message', handleMessage)
+          syncReject(error)
+        }
+      }
+      socket.on('message', handleMessage)
+      socket.once('error', syncReject)
+    })
     socket.once('open', () => resolve(socket))
     socket.once('error', reject)
   })
 }
 
-function nextMessage(socket) {
+function nextMessage(socket, predicate = (event) => event.type !== 'prediction-window') {
   return new Promise((resolve, reject) => {
     const handler = (data) => {
       try {
         const event = JSON.parse(data.toString())
         if (event.type === 'sync') return
+        if (!predicate(event)) return
         socket.off('message', handler)
         resolve(event)
       } catch (error) {
@@ -100,6 +119,91 @@ describe('WebSocket match transport', () => {
     })
     expect(Number.isSafeInteger(firstEvent.seq)).toBe(true)
     expect(result.event.seq).toBe(firstEvent.seq)
+
+    await Promise.all([closeSocket(first), closeSocket(second)])
+  })
+
+  it('broadcasts prediction-window changes and settled leaderboard markers to all match clients', async () => {
+    const match = await Match.findOne({ matchId: 'demo' }).lean()
+    const fans = await User.create([
+      {
+        name: 'First Fan',
+        email: 'first@websocket.test',
+        passwordHash: 'test-only-password-hash',
+        role: 'fan',
+      },
+      {
+        name: 'Second Fan',
+        email: 'second@websocket.test',
+        passwordHash: 'test-only-password-hash',
+        role: 'fan',
+      },
+    ])
+    await Prediction.create(fans.map((user, index) => ({
+      user: user._id,
+      match: match._id,
+      cycle: 1,
+      innings: 1,
+      over: 1,
+      predictedBucket: index === 0 ? '0-5' : '6-10',
+    })))
+
+    const first = await connect('/ws?matchId=demo&since=0')
+    const second = await connect('/ws?matchId=demo&since=0')
+    await Promise.all([first.syncPromise, second.syncPromise])
+    expect(first.syncMessage.predictionWindow).toEqual({
+      cycle: 1,
+      innings: 1,
+      over: 1,
+      open: true,
+    })
+    const closeEvents = [first, second].map((socket) => nextMessage(
+      socket,
+      (event) => event.type === 'prediction-window' && event.open === false,
+    ))
+    await processDelivery('demo', { batRuns: 1 })
+    expect(await Promise.all(closeEvents)).toEqual([
+      expect.objectContaining({ cycle: 1, innings: 1, over: 1, open: false }),
+      expect.objectContaining({ cycle: 1, innings: 1, over: 1, open: false }),
+    ])
+
+    for (let delivery = 1; delivery < 5; delivery += 1) {
+      await processDelivery('demo', { batRuns: 0 })
+    }
+    const sixthBall = [first, second].map((socket) => nextMessage(
+      socket,
+      (event) => event.type === 'ball' && event.seq === 6,
+    ))
+    const nextWindows = [first, second].map((socket) => nextMessage(
+      socket,
+      (event) => event.type === 'prediction-window' && event.open === true,
+    ))
+    const leaderboardUpdates = [first, second].map((socket) => nextMessage(
+      socket,
+      (event) => event.type === 'leaderboard',
+    ))
+    const result = await processDelivery('demo', { batRuns: 0 })
+
+    const [balls, windows, updates] = await Promise.all([
+      Promise.all(sixthBall),
+      Promise.all(nextWindows),
+      Promise.all(leaderboardUpdates),
+    ])
+    expect(balls.map((event) => event.seq)).toEqual([6, 6])
+    expect(windows).toEqual([
+      expect.objectContaining({ cycle: 1, innings: 1, over: 2, open: true }),
+      expect.objectContaining({ cycle: 1, innings: 1, over: 2, open: true }),
+    ])
+    expect(updates[0]).toEqual(updates[1])
+    expect(updates[0]).toMatchObject({
+      type: 'leaderboard',
+      matchId: 'demo',
+      cycle: 1,
+      innings: 1,
+      over: 1,
+    })
+    expect(updates[0]).not.toHaveProperty('seq')
+    expect(result.event.seq).toBe(6)
 
     await Promise.all([closeSocket(first), closeSocket(second)])
   })

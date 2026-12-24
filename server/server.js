@@ -6,6 +6,7 @@ import { assertTransactionSupport, initializeDemoMatch } from './services/match.
 import { simulator } from './services/simulator.service.js'
 import { startBallArchiveService } from './services/ballArchive.service.js'
 import { createWebSocketServer } from './services/websocket.service.js'
+import { recoverPendingPredictionSettlements } from './services/prediction.service.js'
 
 const app = createApp()
 
@@ -22,6 +23,12 @@ async function start() {
   database = await connectDatabase()
   await assertTransactionSupport()
   await initializeDemoMatch()
+  const recoveredPredictions = await recoverPendingPredictionSettlements()
+  if (recoveredPredictions.settledCount > 0 || recoveredPredictions.voidedCount > 0) {
+    console.log(
+      `[predictions] Recovered ${recoveredPredictions.settledCount} settlements and voided ${recoveredPredictions.voidedCount} incomplete predictions.`,
+    )
+  }
   archiveService = startBallArchiveService()
   if (simulator.start()) {
     const state = simulator.status()

@@ -266,6 +266,7 @@ describe('Prediction model', () => {
     const prediction = await Prediction.create(basePrediction())
     expect(prediction.status).toBe('pending')
     expect(prediction.points).toBe(0)
+    expect(prediction.actualRuns).toBeNull()
     expect(prediction.actualBucket).toBeNull()
     expect(prediction.scoredAt).toBeNull()
   })

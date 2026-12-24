@@ -16,6 +16,12 @@ import {
 import { matchIdSchema } from '../validators/match.validator.js'
 import { DEMO_TEAMS } from '../data/demoTeams.js'
 import { broadcastMatchEvent } from './websocket.service.js'
+import {
+  getPredictionWindow,
+  settlePendingPredictionsForOver,
+  voidPendingPredictionsForCycle,
+  voidPendingPredictionsForOver,
+} from './prediction.service.js'
 
 const MAX_TRANSACTION_ATTEMPTS = 8
 const MAX_COMMIT_ATTEMPTS = 5
@@ -238,6 +244,15 @@ function buildBroadcastScoreboard(state) {
   }
 }
 
+function broadcastPredictionWindow(state) {
+  broadcastMatchEvent(state.matchId, {
+    type: 'prediction-window',
+    matchId: state.matchId,
+    ...getPredictionWindow(state),
+    updatedAtMs: Date.now(),
+  })
+}
+
 function makeInitialDemoMatch(maxOvers) {
   const teams = structuredClone(DEMO_TEAMS)
   const firstBattingTeam = teams[0]
@@ -351,6 +366,52 @@ export async function processDelivery(matchId, deliveryOutcome) {
     }
 
     await new Ball(event).save({ session })
+    let settledPredictionCount = 0
+    let voidedPredictionCount = 0
+    if (transition.overCompleted || transition.inningsCompleted) {
+      const [overTotals] = await Ball.aggregate([
+        {
+          $match: {
+            matchId: normalizedMatchId,
+            cycle: event.cycle,
+            innings: event.innings,
+            over: event.over,
+          },
+        },
+        {
+          $group: {
+            _id: null,
+            actualRuns: { $sum: '$totalRuns' },
+            legalDeliveries: { $sum: { $cond: ['$isLegal', 1, 0] } },
+            deliveryCount: { $sum: 1 },
+          },
+        },
+      ]).session(session)
+      const hasFinalResult =
+        overTotals?.deliveryCount > 0 &&
+        (transition.inningsCompleted || overTotals.legalDeliveries >= 6) &&
+        Number.isSafeInteger(overTotals.actualRuns)
+
+      if (hasFinalResult) {
+        settledPredictionCount = await settlePendingPredictionsForOver({
+          match: match._id,
+          cycle: event.cycle,
+          innings: event.innings,
+          over: event.over,
+          actualRuns: overTotals.actualRuns,
+          session,
+        })
+      } else {
+        voidedPredictionCount = await voidPendingPredictionsForOver({
+          match: match._id,
+          cycle: event.cycle,
+          innings: event.innings,
+          over: event.over,
+          session,
+        })
+      }
+    }
+
     const update = await Match.updateOne(
       { _id: match._id, lastSeq: lastCommittedSeq },
       { $set: matchStateForUpdate(state) },
@@ -365,6 +426,8 @@ export async function processDelivery(matchId, deliveryOutcome) {
       scoreboard: buildScoreboard(state),
       transition,
       state,
+      settledPredictionCount,
+      voidedPredictionCount,
     }
   }, {
     resolveUnknownCommit: async ({ event }) => {
@@ -403,13 +466,39 @@ export async function processDelivery(matchId, deliveryOutcome) {
     ...result.event,
     scoreboard: buildBroadcastScoreboard(result.state),
   })
+  if (result.event.deliveryInOver === 1) {
+    broadcastMatchEvent(normalizedMatchId, {
+      type: 'prediction-window',
+      matchId: normalizedMatchId,
+      cycle: result.event.cycle,
+      innings: result.event.innings,
+      over: result.event.over,
+      open: false,
+      updatedAtMs: Date.now(),
+    })
+  }
+  if (result.transition.overCompleted || result.transition.inningsCompleted) {
+    broadcastPredictionWindow(result.state)
+  }
+  if (result.settledPredictionCount > 0) {
+    broadcastMatchEvent(normalizedMatchId, {
+      type: 'leaderboard',
+      matchId: normalizedMatchId,
+      cycle: result.event.cycle,
+      innings: result.event.innings,
+      over: result.event.over,
+      updatedAtMs: Date.now(),
+    })
+  }
   return result
 }
 
 export async function advanceDemoCycle(matchId = 'demo') {
   const normalizedMatchId = normalizeMatchId(matchId)
+  let cycleAdvanced = false
 
-  return runTransaction(async (session) => {
+  const nextState = await runTransaction(async (session) => {
+    cycleAdvanced = false
     const match = await Match.findOne({ matchId: normalizedMatchId }).session(session).lean()
     if (!match) throw new Error(`Match "${normalizedMatchId}" was not found.`)
     if (match.status !== 'completed') return match
@@ -440,6 +529,11 @@ export async function advanceDemoCycle(matchId = 'demo') {
       result: null,
     }
 
+    await voidPendingPredictionsForCycle({
+      match: match._id,
+      cycle: match.cycle,
+      session,
+    })
     const update = await Match.updateOne(
       {
         _id: match._id,
@@ -458,6 +552,9 @@ export async function advanceDemoCycle(matchId = 'demo') {
     if (update.matchedCount !== 1) {
       throw new RetryableMatchWriteError('Match cycle changed during restart.')
     }
+    cycleAdvanced = true
     return nextState
   })
+  if (cycleAdvanced) broadcastPredictionWindow(nextState)
+  return nextState
 }

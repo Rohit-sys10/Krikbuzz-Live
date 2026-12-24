@@ -1,4 +1,8 @@
-import { listUserPredictions, submitPrediction } from '../services/prediction.service.js'
+import {
+  getMatchLeaderboard,
+  listUserPredictions,
+  submitPrediction,
+} from '../services/prediction.service.js'
 
 function publicPrediction(prediction, matchId) {
   return {
@@ -8,6 +12,7 @@ function publicPrediction(prediction, matchId) {
     innings: prediction.innings,
     over: prediction.over,
     bucket: prediction.predictedBucket,
+    actualRuns: prediction.actualRuns,
     actualBucket: prediction.actualBucket,
     points: prediction.points,
     status: prediction.status,
@@ -35,4 +40,8 @@ export async function getUserPredictions(req, res) {
   res.json({
     predictions: result.predictions.map((prediction) => publicPrediction(prediction, result.matchId)),
   })
+}
+
+export async function getLeaderboard(req, res) {
+  res.json(await getMatchLeaderboard(req.params.id))
 }

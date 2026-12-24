@@ -12,6 +12,15 @@ const predictionSchema = new mongoose.Schema(
     // 1-based over number being predicted.
     over: { type: Number, required: true, min: 1 },
     predictedBucket: { type: String, enum: PREDICTION_BUCKETS, required: true },
+    actualRuns: {
+      type: Number,
+      min: 0,
+      default: null,
+      validate: {
+        validator: (value) => value === null || Number.isSafeInteger(value),
+        message: 'actualRuns must be a non-negative safe integer.',
+      },
+    },
     actualBucket: { type: String, enum: PREDICTION_BUCKETS, default: null },
     points: { type: Number, default: 0, min: 0 },
     status: { type: String, enum: PREDICTION_STATUSES, default: 'pending', required: true },
