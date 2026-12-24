@@ -1,14 +1,19 @@
 import http from 'node:http'
 import { createApp } from './app.js'
 import { env } from './config/env.js'
+import { readAiConfig } from './config/ai.js'
 import { connectDatabase } from './config/db.js'
 import { assertTransactionSupport, initializeDemoMatch } from './services/match.service.js'
 import { simulator } from './services/simulator.service.js'
 import { startBallArchiveService } from './services/ballArchive.service.js'
 import { createWebSocketServer } from './services/websocket.service.js'
 import { recoverPendingPredictionSettlements } from './services/prediction.service.js'
+import { createAiService } from './services/ai.service.js'
 
-const app = createApp()
+const ai = createAiService(readAiConfig(process.env), {
+  onConfigurationError: ({ provider, code }) => console.warn(`[ai] ${provider}: ${code}`),
+})
+const app = createApp({ moderateChat: ai.moderateChat })
 
 // The HTTP server is created separately from Express so the future WebSocket
 // server (/ws?matchId=demo&since=sequence) can attach to this same instance.

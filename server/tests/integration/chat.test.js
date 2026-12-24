@@ -6,6 +6,8 @@ import { createApp } from '../../app.js'
 import { ChatMessage } from '../../models/ChatMessage.js'
 import { Match } from '../../models/Match.js'
 import { User } from '../../models/User.js'
+import { readAiConfig } from '../../config/ai.js'
+import { createAiService } from '../../services/ai.service.js'
 import { initializeDemoMatch, processDelivery } from '../../services/match.service.js'
 import { createWebSocketServer } from '../../services/websocket.service.js'
 import { signToken } from '../../utils/token.js'
@@ -87,6 +89,65 @@ it('rate limits across matches for the authenticated sender before moderation', 
   expect(Number(limited.headers['retry-after'])).toBeGreaterThan(0)
   expect(moderateChat).toHaveBeenCalledTimes(5)
   expect(await ChatMessage.countDocuments()).toBe(5)
+})
+
+it('counts rejected attempts across concurrent requests and reopens at the sliding-window boundary', async () => {
+  const then = Date.now()
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(then)
+  moderateChat.mockResolvedValue(false)
+  try {
+    const responses = await Promise.all(Array.from({ length: 7 }, () => post('Synthetic rejection')))
+    expect(responses.map(({ status }) => status).sort()).toEqual([422, 422, 422, 422, 422, 429, 429])
+    clock.mockReturnValue(then + 9999)
+    const limited = await post('Synthetic rejection')
+    expect(limited.status).toBe(429)
+    expect(limited.headers['retry-after']).toBe('1')
+    clock.mockReturnValue(then + 10_000)
+    expect((await post('Synthetic rejection')).status).toBe(422)
+    expect(moderateChat).toHaveBeenCalledTimes(6)
+    expect(await ChatMessage.countDocuments()).toBe(0)
+  } finally {
+    clock.mockRestore()
+  }
+})
+
+it('never broadcasts unavailable, blocked, or rate-limited messages', async () => {
+  const categories = Object.fromEntries([
+    'harassment', 'harassment/threatening', 'hate', 'hate/threatening', 'illicit', 'illicit/violent',
+    'self-harm', 'self-harm/intent', 'self-harm/instructions', 'sexual', 'sexual/minors',
+    'violence', 'violence/graphic',
+  ].map((key) => [key, key === 'harassment']))
+  const fetch = vi.fn()
+    .mockImplementationOnce(async () => Response.json({}, { status: 429, headers: { 'Retry-After': '1' } }))
+    .mockImplementation(async () => Response.json({ results: [{ flagged: true, categories }] }))
+  let providerTime = 0
+  const ai = createAiService(readAiConfig({
+    OPENAI_MODERATION_API_KEY: 'synthetic-key',
+    OPENAI_MODERATION_MODEL: 'omni-moderation-latest',
+    OPENAI_MODERATION_RPM: '10',
+    OPENAI_MODERATION_RPD: '10',
+  }), { fetch, now: () => providerTime })
+  const server = http.createServer(createApp({ moderateChat: ai.moderateChat }))
+  const transport = createWebSocketServer(server)
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  try {
+    const demo = watchChat(server, 'demo')
+    await demo.seen('sync')
+    const send = () => post('Synthetic message', { target: server })
+    expect((await send()).status).toBe(503)
+    expect((await send()).status).toBe(503)
+    providerTime = 1000
+    for (let i = 0; i < 3; i += 1) expect((await send()).status).toBe(422)
+    expect((await send()).status).toBe(429)
+    expect(fetch).toHaveBeenCalledTimes(4)
+    expect(await ChatMessage.countDocuments()).toBe(0)
+    transport.broadcastMatchEvent('demo', { type: 'test-marker' })
+    await demo.seen('test-marker')
+    expect(demo.events.some(({ type }) => type === 'chat')).toBe(false)
+  } finally {
+    await transport.close()
+    await new Promise((resolve) => server.close(resolve))
+  }
 })
 
 it('paginates approved history by timestamp and ID without crossing match boundaries', async () => {

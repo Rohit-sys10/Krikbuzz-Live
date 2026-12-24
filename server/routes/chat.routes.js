@@ -8,6 +8,7 @@ import { matchIdParamsSchema } from '../validators/match.validator.js'
 
 const RATE_WINDOW_MS = 10_000
 const RATE_MAX = 5
+const MAX_TRACKED_SENDERS = 10_000
 
 function createChatRateLimiter() {
   const attempts = new Map()
@@ -16,6 +17,10 @@ function createChatRateLimiter() {
     const now = Date.now()
     let entry = attempts.get(userId)
     if (!entry) {
+      if (attempts.size >= MAX_TRACKED_SENDERS) {
+        res.set('Retry-After', String(RATE_WINDOW_MS / 1000))
+        throw new HttpError(429, 'CHAT_RATE_LIMITED', 'Chat is busy. Try again shortly.')
+      }
       const expiry = setTimeout(() => attempts.delete(userId), RATE_WINDOW_MS)
       expiry.unref()
       entry = { timestamps: [], expiry }
@@ -54,7 +59,10 @@ export function createChatRouter({ moderateChat } = {}) {
       let approved
       try {
         approved = await moderateChat?.(req.body.text)
-      } catch {
+      } catch (error) {
+        if (error?.code === 'invalid_input') {
+          throw new HttpError(422, 'CHAT_MESSAGE_REJECTED', 'This message did not pass moderation.')
+        }
         throw new HttpError(503, 'CHAT_MODERATION_UNAVAILABLE', 'Chat moderation is unavailable.')
       }
       if (approved === false) {
