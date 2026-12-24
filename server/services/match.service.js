@@ -15,6 +15,7 @@ import {
 } from '../utils/cricket.utils.js'
 import { matchIdSchema } from '../validators/match.validator.js'
 import { DEMO_TEAMS } from '../data/demoTeams.js'
+import { broadcastMatchEvent } from './websocket.service.js'
 
 const MAX_TRANSACTION_ATTEMPTS = 8
 const MAX_COMMIT_ATTEMPTS = 5
@@ -279,7 +280,7 @@ export async function listBallsBefore(matchId, before, limit = 60) {
 export async function processDelivery(matchId, deliveryOutcome) {
   const normalizedMatchId = normalizeMatchId(matchId)
 
-  return runTransaction(async (session) => {
+  const result = await runTransaction(async (session) => {
     const match = await Match.findOne({ matchId: normalizedMatchId }).session(session).lean()
     if (!match) throw new Error(`Match "${normalizedMatchId}" was not found.`)
     if (match.status === 'completed') {
@@ -353,6 +354,14 @@ export async function processDelivery(matchId, deliveryOutcome) {
       )
     },
   })
+
+  broadcastMatchEvent(normalizedMatchId, {
+    type: 'ball',
+    seq: result.event.seq,
+    ...result.event,
+    scoreboard: result.scoreboard,
+  })
+  return result
 }
 
 export async function advanceDemoCycle(matchId = 'demo') {

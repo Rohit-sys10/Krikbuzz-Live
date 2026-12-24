@@ -129,7 +129,8 @@ development-only `SIMULATOR_MANUAL_CONTROLS`, `SIMULATOR_START_PAUSED`, `SIMULAT
 `BALL_ARCHIVE_ENABLED` (default false), `BALL_RETENTION_HOURS` (default 24) and
 `BALL_ARCHIVE_INTERVAL_MS` are validated in `config/env.js`. Production/competition mode forces the
 simulator on and disables idle pause and manual controls; test mode disables automatic simulation.
-The match REST routes are described in section 5; WebSockets remain future work.
+The match REST routes are described in section 5. Module 3.1 adds an attached native `ws`
+WebSocket transport for live ball events; historical replay remains part of Module 3.2.
 
 ### Cricket rules engine
 

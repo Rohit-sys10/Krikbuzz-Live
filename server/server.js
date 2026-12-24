@@ -5,12 +5,14 @@ import { connectDatabase } from './config/db.js'
 import { assertTransactionSupport, initializeDemoMatch } from './services/match.service.js'
 import { simulator } from './services/simulator.service.js'
 import { startBallArchiveService } from './services/ballArchive.service.js'
+import { createWebSocketServer } from './services/websocket.service.js'
 
 const app = createApp()
 
 // The HTTP server is created separately from Express so the future WebSocket
 // server (/ws?matchId=demo&since=sequence) can attach to this same instance.
 export const server = http.createServer(app)
+export const webSocketTransport = createWebSocketServer(server)
 
 let database = null
 let closing = false
@@ -48,6 +50,7 @@ async function shutdown(signal) {
   }, 10_000)
   forceExit.unref()
 
+  await webSocketTransport.close()
   await new Promise((resolve) => {
     server.close(resolve)
     server.closeIdleConnections?.()
