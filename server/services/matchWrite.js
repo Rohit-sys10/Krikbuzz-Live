@@ -48,7 +48,7 @@ async function commitWithRetry(session) {
   }
 }
 
-export async function runMatchTransaction(work, { resolveUnknownCommit, shouldRetry } = {}) {
+export async function runMatchTransaction(work, { resolveUnknownCommit, shouldRetry, transactionOptions } = {}) {
   let finalError
   let unknownCommit
 
@@ -56,7 +56,7 @@ export async function runMatchTransaction(work, { resolveUnknownCommit, shouldRe
     const session = await mongoose.startSession()
     let result
     try {
-      session.startTransaction()
+      session.startTransaction(transactionOptions)
       result = await work(session)
       await commitWithRetry(session)
       return result

@@ -96,10 +96,9 @@ from innings-wide `legalBalls`.
 `matchId` (public match identifier), `seq`, `cycle`, `innings`, `over`, `deliveryInOver`,
 `batRuns`, `extras`, `extraType` (`wide | no-ball | bye | leg-bye`), `totalRuns`, `isWicket`,
 `dismissalType`, `isLegal`, `batter {id,name}`, `bowler {id,name}`,
-`scoreAfter { runs, wickets, legalBalls }`, nullable `commentary`, `commentaryStatus`
-(`not-requested | pending | ready | failed`), timestamps. Supported outcomes, extras arithmetic,
-legality and wicket/dismissal consistency are validated. Archival leaves `pending` commentary
-records in the live collection.
+`scoreAfter { runs, wickets, legalBalls }`, commentary text, source and status, and timestamps.
+Legacy commentary states remain readable. Archive eligibility protects processing records with an
+active lease. Age-eligible pending or expired jobs can move as terminal template fallback.
 
 Indexes:
 - `{ matchId: 1, seq: 1 }` **unique** — one delivery per sequence; also serves
@@ -108,13 +107,11 @@ Indexes:
 
 ### BallArchive
 
-Compressed batches store `matchId`, `firstSeq`, `lastSeq`, `eventCount`, gzipped JSON in
-`compressedData`, SHA-256 `checksum`, and `schemaVersion`. Each batch contains at most 200 events,
-with a 512 KiB compressed-document limit and 1 MiB decompression limit. The deterministic `_id`
-(`matchId` plus zero-padded `firstSeq`) uses MongoDB's mandatory `_id` index for uniqueness and
-sequence-range lookup, avoiding extra archive indexes. Replay detects the single possible range
-overlapping its cursor and reads later ranges by `_id`. Archival is disabled by default and has no
-TTL or permanent deletion path.
+Version 2 chunks store match and cycle, contiguous sequence bounds, record count, gzipped binary,
+SHA-256 checksum, raw JSON size, and original logical BSON size. The deterministic ID uses match
+and first sequence. Each chunk holds at most 200 events with a 512 KiB BSON cap and a 1 MiB decode
+cap. Version 1 ranges can be sparse or overlap. Match-and-bound indexes let snapshot readers merge
+every range that can contribute to a page. Archival is disabled by default and has no TTL.
 
 ### Demo teams
 
@@ -170,18 +167,21 @@ and manual pause/resume/delivery controls are disabled. The interval default rem
 maximum is 3000 ms. Graceful shutdown drains in-flight simulation and archival work before closing
 the database. The backend supports one simulator-owning instance; there is no distributed lease.
 
-`services/ballArchive.service.js` is explicitly disabled unless `BALL_ARCHIVE_ENABLED=true`. It
-selects records older than `BALL_RETENTION_HOURS` only from completed demo cycles, excluding
-`commentaryStatus: "pending"`. Each bounded batch is compressed with native `zlib`, checksummed and
-decompressed/compared before archive insertion and original deletion commit in one transaction.
-Snapshot reads merge Ball and BallArchive pages to avoid gaps or duplicates during concurrent
-archival; every archive is checksum/schema/bounds validated before replay. `GET /balls?since=` keeps
-its original response shape. A restart is safe because archive creation and source deletion are
-atomic; source events and sequence counters are never permanently discarded.
+`services/ballArchive.service.js` selects records older than `BALL_RETENTION_HOURS` only from
+completed demo cycles. Async gzip round-trip verification runs before finalization and outside
+match locks. A short majority-write transaction rechecks the exact hot records, verifies inserted
+archive bytes and metadata, and deletes only those source records. A concurrent commentary claim
+or result changes the checked source or conflicts with deletion, so an outdated candidate cannot
+replace it. REST and WebSocket readers merge hot and cold data in a read-only snapshot. The
+untruncated REST since response retains its original shape.
 
 `GET /matches/:id/storage` is an on-demand administrator report using logical BSON and index sizes,
 plus a gzip benchmark over existing Ball documents. The benchmark reads a bounded sample and does not
-modify it. The standalone Match status index was removed from the model declaration because current
+modify it. The report projects per-GiB ball-only capacity from measured logical BSON plus index
+bytes. On an isolated 240-delivery fixture, hot BSON and indexes used 134,924 bytes. Four cold
+chunks used 22,413 bytes including archive indexes, or 38,797 bytes including the empty hot
+collection’s retained indexes. The gzip payloads occupied 8,889 bytes from 131,172 JSON bytes.
+The standalone Match status index was removed from the model declaration because current
 queries do not filter by status; no index-drop migration is run automatically against existing data.
 
 ### Prediction
@@ -292,7 +292,7 @@ scoring logic or access models directly from route handlers.
 | `GET /api/matches/:id/leaderboard`                  | Implemented; public all-cycle aggregate with deterministic ties and privacy-safe fan projection. |
 | `POST /api/matches/:id/chat`                        | Bearer auth and trimmed `{ text }` up to 280 characters. Approved messages persist before broadcast and return `201 { message }`. Returns `422` for rejection, `503` without a reliable decision and `429` with `Retry-After` beyond five validated account attempts per rolling ten seconds. |
 | `GET /api/matches/:id/chat`                         | Public approved match history across cycles, newest first. Returns `{ messages, nextCursor }`, with optional `before` and `limit` (20 default, 50 maximum). |
-| `POST /api/matches/:id/ask`                         | Future; read verified stored match data and refuse unsupported questions. |
+| `POST /api/matches/:id/ask`                         | Bearer auth and `{ question }` up to 160 characters. Returns `{ answer }`. Five attempts per rolling minute per account. Unsupported and unavailable statistics receive a factual refusal. |
 | `GET /ws?matchId=demo&since=sequence`               | Implemented; attached native `ws` transport publishes committed ball events, replays archived/live balls after the cursor in bounded batches, and merges/deduplicates buffered live events using the sequence high-watermark. |
 
 All successful response projections omit MongoDB `_id`/`__v` and unrelated database fields. Match
@@ -312,6 +312,14 @@ classifier instructions in the system message, and requires a single structured 
 optional classifier. Missing, uncertain and malformed decisions fail closed. The credential guard
 blocks configured secret values and recognizable formats in text. Arbitrary secrets in free text
 may evade pattern detection.
+
+Ask the Match recognizes a bounded grammar for score, top scorer, wickets, run rate, chase target,
+last completed over and the previous cycle’s final over. Score and batter statistics come from a
+single Match snapshot. Over runs sum stored deliveries, including extras, through that snapshot
+boundary. Previous-cycle queries use the recorded cycle-start sequence and read at most 100 recent
+deliveries before it from hot/cold storage. Incomplete evidence yields a refusal. Gemini or optional
+Groq can select an exact server-rendered sentence after moderation. The backend labels a factual
+fallback during quota or provider failures and refreshes facts if the match advanced during formatting.
 
 ## 6. Frontend architecture
 
@@ -388,7 +396,8 @@ App.jsx: restoreSession() once + one app-level useMatchSync()
     mirrors primary actions with a fixed bottom bar and `padding-bottom` reserved on `<main>`.
 - **Match interaction** uses the shared socket and approved REST history for Fan Chat. The store
   deduplicates POST, WebSocket and history messages by persisted ID, with bounded REST catch-up
-  on reconnect. React renders sender names and message text as text. Ask the Match is disabled.
+  on reconnect. React renders sender names and message text as text. Ask the Match uses the existing
+  interaction panel and tab-local authenticated API client.
 - **Component inventory**: `Navbar`, `MobileNavigation`, `AuthForm`, `ProtectedRoute`,
   `MatchStatusBar`, `MobileScoreBar`, `Scoreboard`, `PlayerStats`, `CurrentOver`, `CommentaryFeed`,
   `InteractionPanel`, `FanChat`, `AskMatch`, `PredictionCard`, `MiniLeaderboard`, `StatusBadge`,

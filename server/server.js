@@ -19,7 +19,7 @@ const ai = createAiService(readAiConfig(process.env), {
 const commentary = createCommentaryWorker({
   ai, enabled: env.ballCommentaryEnabled, intervalMs: env.simulatorIntervalMs,
 })
-const app = createApp({ moderateChat: ai.moderateChat, commentaryStatus: commentary.status })
+const app = createApp({ ai, moderateChat: ai.moderateChat, commentaryStatus: commentary.status })
 
 // The HTTP server is created separately from Express so the future WebSocket
 // server (/ws?matchId=demo&since=sequence) can attach to this same instance.

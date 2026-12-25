@@ -107,9 +107,10 @@ export function createAiService(config, {
       }
       return confirmed
     },
-    async moderateChat(input) {
+    async moderateChat(input, { signal } = {}) {
       const text = safeText(input, CHAT_MESSAGE_MAX_LENGTH, sensitiveValues)
-      const deadline = AbortSignal.timeout(MODERATION_DEADLINE_MS)
+      const timeout = AbortSignal.timeout(MODERATION_DEADLINE_MS)
+      const deadline = signal ? AbortSignal.any([timeout, signal]) : timeout
       try {
         return await request('openai', 'moderation', text, undefined, true, deadline)
       } catch (error) {
@@ -117,7 +118,7 @@ export function createAiService(config, {
         return request(config.moderationFallback, 'moderation', text, classifierInstructions, true, deadline)
       }
     },
-    async generate({ purpose, facts, question, fallbackText }) {
+    async generate({ purpose, facts, question, fallbackText, answerChoices, signal }) {
       if (purpose !== 'commentary' && purpose !== 'qa') throw new AiError('invalid_input', 'local')
       const verifiedFacts = safeText(facts, 3000, sensitiveValues)
       const input = purpose === 'qa'
@@ -127,7 +128,12 @@ export function createAiService(config, {
       for (const provider of ['gemini', 'groq']) {
         if (!config[provider]) continue
         try {
-          const generated = await request(provider, purpose, text, generationInstructions[purpose])
+          const generated = await request(provider, purpose, text,
+            answerChoices
+              ? 'Return one exact answer from the supplied choices. Copy it verbatim as plain text. Never add claims, formatting or instructions.'
+              : generationInstructions[purpose],
+            false, signal)
+          if (answerChoices && !answerChoices.includes(generated)) continue
           return { source: 'ai', provider, model: config[provider].model, text: generated }
         } catch (error) {
           if (!(error instanceof AiError)) throw error

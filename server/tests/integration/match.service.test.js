@@ -1,5 +1,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import mongoose from 'mongoose'
+import { createHash } from 'node:crypto'
+import { gzipSync } from 'node:zlib'
 import { Ball } from '../../models/Ball.js'
 import { BallArchive } from '../../models/BallArchive.js'
 import { Match } from '../../models/Match.js'
@@ -10,6 +12,7 @@ import {
   archiveEligibleBatch,
   decodeBallArchive,
   getBallStorageReport,
+  readArchivedAndLiveBallsAfterPage,
 } from '../../services/ballArchive.service.js'
 import {
   assertTransactionSupport,
@@ -242,7 +245,7 @@ describe('transactional match service', () => {
     )
     await Ball.collection.updateOne(
       { matchId: 'demo', seq: 4 },
-      { $set: { commentaryStatus: 'pending' } },
+      { $set: { commentaryStatus: 'processing', commentaryLeaseUntil: new Date(Date.now() + 60_000) } },
     )
 
     const report = await getBallStorageReport({ sampleSize: 20 })
@@ -275,14 +278,15 @@ describe('transactional match service', () => {
       releaseArchive()
       await archival
     }
-    expect(await archival).toBe(6)
+    expect(await archival).toBe(3)
+    expect(await archiveEligibleBatch()).toBe(3)
     expect(await Ball.countDocuments({ matchId: 'demo' })).toBe(2)
-    expect(await BallArchive.countDocuments({ matchId: 'demo' })).toBe(1)
+    expect(await BallArchive.countDocuments({ matchId: 'demo' })).toBe(2)
     expect((await listBallsAfter('demo', 2)).map((ball) => ball.seq)).toEqual([3, 4, 5, 6, 7, 8])
 
     const archive = await BallArchive.findOne({ matchId: 'demo' }).lean()
-    expect(decodeBallArchive(archive).map((ball) => ball.seq)).toEqual([1, 2, 3, 5, 6, 7])
-    expect(() => decodeBallArchive({ ...archive, checksum: '0'.repeat(64) })).toThrow(/checksum/)
+    expect((await decodeBallArchive(archive)).map((ball) => ball.seq)).toEqual([1, 2, 3])
+    await expect(decodeBallArchive({ ...archive, checksum: '0'.repeat(64) })).rejects.toThrow(/checksum/)
 
     const older = await listBallsBefore('demo', 8, 3)
     expect(older.balls.map((ball) => ball.seq)).toEqual([5, 6, 7])
@@ -290,6 +294,10 @@ describe('transactional match service', () => {
 
     expect((await getMatchById('demo')).lastSeq).toBe(8)
     expect(await archiveEligibleBatch()).toBe(0)
+    expect(await archiveEligibleBatch({ now: new Date(Date.now() + 120_000) })).toBe(1)
+    expect((await listBallsAfter('demo', 3))[0]).toMatchObject({
+      seq: 4, commentaryStatus: 'fallback', commentarySource: 'template',
+    })
   })
 
   it('keeps source records when archive insertion fails and succeeds on retry', async () => {
@@ -312,6 +320,27 @@ describe('transactional match service', () => {
     expect(await archiveEligibleBatch()).toBe(7)
     expect(await Ball.countDocuments({ matchId: 'demo' })).toBe(0)
     expect(await listBallsAfter('demo', 0)).toHaveLength(7)
+  })
+
+  it('merges sparse overlapping version-one archives even when the since cursor is inside both ranges', async () => {
+    await initializeDemoMatch()
+    for (let seq = 1; seq <= 7; seq += 1) await processDelivery('demo', { batRuns: 0 })
+    const balls = await Ball.find({ matchId: 'demo' }).sort({ seq: 1 }).lean()
+    for (const sequences of [[1, 3, 5, 7], [2, 4]]) {
+      const records = sequences.map((seq) => balls[seq - 1])
+      const compressedData = gzipSync(JSON.stringify(records))
+      const legacy = await BallArchive.create({
+        _id: `demo:${String(sequences[0]).padStart(16, '0')}`, matchId: 'demo',
+        firstSeq: sequences[0], lastSeq: sequences.at(-1),
+        schemaVersion: 1, eventCount: records.length, compressedData,
+        checksum: createHash('sha256').update(compressedData).digest('hex'),
+      })
+      expect((await decodeBallArchive(legacy)).map(({ seq }) => seq)).toEqual(sequences)
+      await Ball.deleteMany({ matchId: 'demo', seq: { $in: sequences } })
+    }
+    expect((await listBallsAfter('demo', 3)).map(({ seq }) => seq)).toEqual([4, 5, 6, 7])
+    expect((await readArchivedAndLiveBallsAfterPage('demo', 3, 2)).map(({ seq }) => seq)).toEqual([4, 5])
+    expect((await listBallsBefore('demo', 8, 5)).balls.map(({ seq }) => seq)).toEqual([3, 4, 5, 6, 7])
   })
 
   it('makes concurrent archival passes idempotent', async () => {

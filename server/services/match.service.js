@@ -172,6 +172,7 @@ function makeInitialDemoMatch(maxOvers) {
     legalBalls: 0,
     deliveryAttempts: 0,
     lastSeq: 0,
+    cycleStartSeq: 1,
     maxOvers,
     striker: getPlayerReference(getNextBatter(firstBattingTeam, 1)),
     nonStriker: getPlayerReference(getNextBatter(firstBattingTeam, 2)),
@@ -399,6 +400,7 @@ async function persistNextCycle(normalizedMatchId) {
     const nextState = {
       ...match,
       cycle: match.cycle + 1,
+      cycleStartSeq: match.lastSeq + 1,
       status: 'upcoming',
       innings: 1,
       battingTeam: battingTeam.id,
@@ -433,6 +435,7 @@ async function persistNextCycle(normalizedMatchId) {
         $set: {
           ...matchStateForUpdate(nextState),
           cycle: nextState.cycle,
+          cycleStartSeq: nextState.cycleStartSeq,
         },
       },
       { session, runValidators: true },

@@ -4,10 +4,11 @@ import helmet from 'helmet'
 import { env } from './config/env.js'
 import { apiRouter } from './routes/index.js'
 import { createChatRouter } from './routes/chat.routes.js'
+import { createAskMatchRouter } from './routes/askMatch.routes.js'
 import { errorHandler, notFound } from './middleware/error.js'
 import { authenticate, authorize } from './middleware/auth.js'
 
-export function createApp({ moderateChat, commentaryStatus } = {}) {
+export function createApp({ moderateChat, commentaryStatus, ai } = {}) {
   const app = express()
 
   app.disable('x-powered-by')
@@ -28,6 +29,7 @@ export function createApp({ moderateChat, commentaryStatus } = {}) {
       async (_req, res) => res.json(await commentaryStatus()))
   }
   app.use('/api/matches', createChatRouter({ moderateChat }))
+  app.use('/api/matches', createAskMatchRouter(ai))
   app.use('/api', apiRouter)
 
   app.use(notFound)

@@ -175,6 +175,7 @@ const matchSchema = new mongoose.Schema(
     // Incremented transactionally to serialize prediction submissions with deliveries.
     predictionWriteVersion: integerField({ defaultValue: 0 }),
     lastSeq: integerField({ defaultValue: 0 }),
+    cycleStartSeq: { ...integerField({ min: 1 }), required: false },
     maxOvers: integerField({ min: 1, defaultValue: 5 }),
     striker: { type: playerRefSchema, default: null },
     nonStriker: { type: playerRefSchema, default: null },

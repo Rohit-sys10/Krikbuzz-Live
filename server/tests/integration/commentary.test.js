@@ -1,10 +1,12 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import { readAiConfig } from '../../config/ai.js'
 import { Ball } from '../../models/Ball.js'
+import { Match } from '../../models/Match.js'
 import { createAiService } from '../../services/ai.service.js'
 import { createProviderGate } from '../../services/aiBudget.js'
 import { createCommentaryWorker } from '../../services/commentaryWorker.js'
-import { initializeDemoMatch, listBallsAfter, processDelivery } from '../../services/match.service.js'
+import { advanceDemoCycle, initializeDemoMatch, listBallsAfter, processDelivery } from '../../services/match.service.js'
+import { archiveEligibleBatch } from '../../services/ballArchive.service.js'
 import { clearDatabase, startTestDatabase } from '../helpers/testDb.js'
 
 let db
@@ -180,4 +182,35 @@ it('publishes only the successful portion of a bulk write and recovers the remai
   await worker.runOnce()
   expect(await worker.status()).toMatchObject({ completed: 1, processing: 0, fallbacks: 1 })
   expect(publish.mock.calls.map(([, event]) => event.ballSeq)).toEqual([1, 2])
+})
+
+it('leaves a leased ball hot and later archives its confirmed AI wording', async () => {
+  await Match.updateOne({ matchId: 'demo' }, { $set: { maxOvers: 1 } })
+  await pendingBall()
+  for (let ball = 0; ball < 11; ball += 1) await processDelivery('demo', { batRuns: 0 })
+  await advanceDemoCycle()
+  // The archive uses a short lease check independently from its configured age cutoff.
+  const ageCutoff = new Date(Date.now() - 48 * 60 * 60 * 1000)
+  await Ball.collection.updateMany({ seq: { $gt: 1 } }, { $set: { createdAt: ageCutoff } })
+  let release
+  let dispatched
+  const active = new Promise((resolve) => { dispatched = resolve })
+  const fetch = vi.fn(() => new Promise((resolve) => { release = resolve; dispatched() }))
+  const { worker, now } = setup(fetch)
+  const processing = worker.runOnce()
+  try {
+    await active
+    // Use an archival retention cutoff that includes the claimed ball without expiring the lease:
+    // age the claim's source through the collection without changing its lease or finalization fields.
+    await Ball.collection.updateOne({ seq: 1 }, { $set: { createdAt: ageCutoff } })
+    expect(await archiveEligibleBatch({ now: new Date(now()) })).toBe(11)
+    expect(await Ball.findOne({ seq: 1 }).lean()).toMatchObject({ commentaryStatus: 'processing' })
+  } finally {
+    release?.(geminiLines([{ seq: 1, text: '1 run to the batter.' }]))
+    await processing
+  }
+  expect(await archiveEligibleBatch({ now: new Date(now()) })).toBe(1)
+  expect((await listBallsAfter('demo', 0))[0]).toMatchObject({
+    commentary: '1 run to the batter.', commentaryStatus: 'completed', commentarySource: 'ai',
+  })
 })

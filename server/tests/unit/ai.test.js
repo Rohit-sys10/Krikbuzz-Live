@@ -49,6 +49,25 @@ function setup({ overrides = {}, fetch = vi.fn(), start = 0 } = {}) {
   return { service, fetch, wait, onConfigurationError, onProviderFailure, advance: (ms) => { now += ms } }
 }
 
+it('tries Groq when Gemini adds an unsupported QA claim and uses deterministic text if both are unavailable', async () => {
+  const { service, fetch } = setup({ overrides: { ...geminiSettings, ...groqSettings } })
+  const allowed = 'The score is 5 runs for 1 wicket.'
+  fetch.mockResolvedValueOnce(geminiReply('The score is 50 runs for 10 wickets.'))
+    .mockResolvedValueOnce(groqReply(allowed))
+    .mockResolvedValueOnce(Response.json({}, { status: 429, headers: { 'Retry-After': '30' } }))
+    .mockResolvedValueOnce(Response.json({}, { status: 429, headers: { 'Retry-After': '30' } }))
+  const query = {
+    purpose: 'qa', facts: JSON.stringify([allowed]), question: 'score',
+    answerChoices: [allowed], fallbackText: allowed,
+  }
+  await expect(service.generate(query)).resolves.toMatchObject({ provider: 'groq', text: allowed })
+  await expect(service.generate(query)).resolves.toEqual({ source: 'template', text: allowed })
+  expect(fetch.mock.calls.map(([url]) => new URL(url).hostname)).toEqual([
+    'generativelanguage.googleapis.com', 'api.groq.com',
+    'generativelanguage.googleapis.com', 'api.groq.com',
+  ])
+})
+
 it('sends an allowlisted moderation payload and never falls back on confirmed abuse', async () => {
   const { service, fetch } = setup({ overrides: { ...groqSettings, AI_MODERATION_FALLBACK: 'groq' } })
   fetch.mockResolvedValueOnce(classification()).mockResolvedValueOnce(classification('hate/threatening'))
