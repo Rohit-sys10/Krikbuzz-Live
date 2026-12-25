@@ -5,8 +5,9 @@ import { env } from './config/env.js'
 import { apiRouter } from './routes/index.js'
 import { createChatRouter } from './routes/chat.routes.js'
 import { errorHandler, notFound } from './middleware/error.js'
+import { authenticate, authorize } from './middleware/auth.js'
 
-export function createApp({ moderateChat } = {}) {
+export function createApp({ moderateChat, commentaryStatus } = {}) {
   const app = express()
 
   app.disable('x-powered-by')
@@ -22,6 +23,10 @@ export function createApp({ moderateChat } = {}) {
   )
   app.use(express.json({ limit: '10kb' }))
 
+  if (commentaryStatus) {
+    app.get('/api/commentary/status', authenticate, authorize('admin'),
+      async (_req, res) => res.json(await commentaryStatus()))
+  }
   app.use('/api/matches', createChatRouter({ moderateChat }))
   app.use('/api', apiRouter)
 

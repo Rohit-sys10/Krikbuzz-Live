@@ -28,16 +28,23 @@ export function nextPacificDay(now) {
 function rollingWindow(limit, duration) {
   let timestamps = []
   let start = 0
+  let used = 0
   return {
-    available(now) {
-      while (start < timestamps.length && timestamps[start] <= now - duration) start += 1
+    remaining(now) {
+      while (start < timestamps.length && timestamps[start].time <= now - duration) {
+        used -= timestamps[start++].amount
+      }
       if (start > 0 && start * 2 >= timestamps.length) {
         timestamps = timestamps.slice(start)
         start = 0
       }
-      return timestamps.length - start < limit
+      return limit - used
     },
-    reserve(now) { timestamps.push(now) },
+    reset(now) { return (timestamps[start]?.time ?? now) + duration },
+    reserve(time, amount = 1) {
+      timestamps.push({ time, amount })
+      used += amount
+    },
   }
 }
 
@@ -46,13 +53,14 @@ function dailyWindow(limit, provider) {
   let resetAt = 0
   let count = 0
   return {
-    available(now) {
+    remaining(now) {
       if (now >= resetAt) {
         resetAt = nextPacificDay(now)
         count = 0
       }
-      return count < limit
+      return limit - count
     },
+    reset() { return resetAt },
     reserve() { count += 1 },
   }
 }
@@ -61,17 +69,24 @@ function budget({ rpm, rpd }, provider) {
   return [rollingWindow(rpm, MINUTE), dailyWindow(rpd, provider)]
 }
 
-export function createProviderGate(provider, config, { now, sleep }) {
+export function createProviderGate(provider, config, { now, sleep, commentaryQaReserve = 0 }) {
   if (!config) return async () => { throw new AiError('not_configured', provider) }
   const shared = budget(config, provider)
   const purposes = new Map(Object.entries(config.budgets).map(([name, caps]) => [name, budget(caps, provider)]))
+  const protectedCap = (capacity) => capacity - Math.floor(capacity * commentaryQaReserve)
+  const nonQa = budget({
+    rpm: protectedCap(config.rpm),
+    rpd: protectedCap(config.rpd),
+  }, provider)
+  const tokens = config.tpm ? rollingWindow(config.tpm, MINUTE) : null
+  const nonQaTokens = config.tpm ? rollingWindow(protectedCap(config.tpm), MINUTE) : null
   let active = 0
   let failures = 0
   let cooldown = 0
   let configurationError
   let scheduledRetry = false
 
-  async function dispatch(purpose, send, mayRetry, deadline) {
+  async function dispatch(purpose, send, mayRetry, deadline, cost, ballBatch) {
     if (deadline?.aborted) throw new AiError('deadline', provider)
     const time = now()
     if (configurationError) throw configurationError
@@ -81,10 +96,14 @@ export function createProviderGate(provider, config, { now, sleep }) {
     }
     const purposeBudget = purposes.get(purpose)
     if (!purposeBudget) throw new AiError('not_configured', provider)
-    const windows = [...shared, ...purposeBudget]
-    if (!windows.every((window) => window.available(time))) throw new AiError('quota', provider)
+    const reserveQa = provider !== 'openai' && tokens && purpose !== 'qa'
+    const windows = [...shared, ...purposeBudget, ...(reserveQa ? nonQa : [])]
+    const tokenWindows = [tokens, reserveQa ? nonQaTokens : null].filter(Boolean)
+    if (windows.some((window) => window.remaining(time) < 1) ||
+        tokenWindows.some((window) => window.remaining(time) < cost)) throw new AiError('quota', provider)
 
     for (const window of windows) window.reserve(time)
+    for (const window of tokenWindows) window.reserve(time, cost)
     active += 1
     const probing = failures > 0
     let retryDelay
@@ -110,7 +129,7 @@ export function createProviderGate(provider, config, { now, sleep }) {
     }
     try {
       await sleep(retryDelay, deadline)
-      return await dispatch(purpose, send, false, deadline)
+      return await dispatch(purpose, send, false, deadline, cost, ballBatch)
     } catch (error) {
       if (deadline?.aborted) throw new AiError('deadline', provider)
       throw error
@@ -119,5 +138,27 @@ export function createProviderGate(provider, config, { now, sleep }) {
     }
   }
 
-  return (purpose, send, deadline) => dispatch(purpose, send, true, deadline)
+  function gate(purpose, send, deadline, { cost = 1, ballBatch = false } = {}) {
+    return dispatch(purpose, send, !ballBatch, deadline, cost, ballBatch)
+  }
+
+  gate.commentaryCapacity = () => {
+    const time = now()
+    if (!tokens || provider === 'openai' || configurationError ||
+        time < cooldown || active >= config.concurrency) return null
+    const [purposeMinute, purposeDay] = purposes.get('commentary')
+    const requests = Math.min(shared[1].remaining(time), purposeDay.remaining(time), nonQa[1].remaining(time))
+    const minute = Math.min(shared[0].remaining(time), purposeMinute.remaining(time), nonQa[0].remaining(time))
+    const availableTokens = Math.min(tokens.remaining(time), nonQaTokens.remaining(time))
+    if (requests < 1 || minute < 1 || availableTokens < 1) return null
+    return {
+      tokens: availableTokens,
+      intervalMs: Math.max(
+        MINUTE / Math.min(config.budgets.commentary.rpm, protectedCap(config.rpm)),
+        provider === 'gemini' ? (shared[1].reset(time) - time) / requests
+          : DAY / Math.min(config.budgets.commentary.rpd, protectedCap(config.rpd)),
+      ),
+    }
+  }
+  return gate
 }

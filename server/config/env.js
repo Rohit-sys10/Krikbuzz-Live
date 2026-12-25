@@ -31,6 +31,7 @@ export const envSchema = z
     SIMULATOR_START_PAUSED: z.enum(['true', 'false']).default('false').transform((value) => value === 'true'),
     SIMULATOR_IDLE_PAUSE: z.enum(['true', 'false']).default('true').transform((value) => value === 'true'),
     BALL_ARCHIVE_ENABLED: z.enum(['true', 'false']).default('false').transform((value) => value === 'true'),
+    AI_BALL_COMMENTARY_ENABLED: z.enum(['true', 'false']).default('false').transform((value) => value === 'true'),
     BALL_RETENTION_HOURS: z.coerce.number().int().min(1).max(720).default(24),
     BALL_ARCHIVE_INTERVAL_MS: z.coerce.number().int().min(60000).max(86400000).default(900000),
     DEMO_MAX_OVERS: z.coerce.number().int().min(1).max(100).default(5),
@@ -99,6 +100,7 @@ export function createRuntimeConfig(data, jwtSecret) {
       data.NODE_ENV === 'test' ||
       (data.NODE_ENV === 'development' && data.SIMULATOR_MANUAL_CONTROLS),
     ballArchiveEnabled: data.NODE_ENV !== 'test' && data.BALL_ARCHIVE_ENABLED,
+    ballCommentaryEnabled: data.AI_BALL_COMMENTARY_ENABLED,
     ballRetentionHours: data.BALL_RETENTION_HOURS,
     ballArchiveIntervalMs: data.BALL_ARCHIVE_INTERVAL_MS,
     demoMaxOvers: data.DEMO_MAX_OVERS,

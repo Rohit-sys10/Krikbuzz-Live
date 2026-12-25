@@ -9,6 +9,20 @@ const verdictSchema = {
   required: ['verdict'],
   additionalProperties: false,
 }
+const commentarySchema = {
+  type: 'object',
+  properties: { lines: {
+    type: 'array',
+    items: {
+      type: 'object',
+      properties: { seq: { type: 'integer' }, text: { type: 'string' } },
+      required: ['seq', 'text'],
+      additionalProperties: false,
+    },
+  } },
+  required: ['lines'],
+  additionalProperties: false,
+}
 const geminiSafety = ['HARASSMENT', 'HATE_SPEECH', 'DANGEROUS_CONTENT', 'SEXUALLY_EXPLICIT']
   .map((category) => ({ category: `HARM_CATEGORY_${category}`, threshold: 'BLOCK_MEDIUM_AND_ABOVE' }))
 const moderationCategories = [
@@ -92,7 +106,8 @@ function responseError(provider, response, data, time) {
   return new AiError('upstream', provider, { status })
 }
 
-function requestOptions(provider, model, text, instructions, classify) {
+function requestOptions(provider, model, text, instructions, classify, outputTokens) {
+  const schema = classify ? verdictSchema : outputTokens ? commentarySchema : null
   switch (provider) {
     case 'openai':
       return ['https://api.openai.com/v1/moderations', { model, input: text }]
@@ -104,8 +119,8 @@ function requestOptions(provider, model, text, instructions, classify) {
           contents: [{ role: 'user', parts: [{ text }] }],
           safetySettings: geminiSafety,
           generationConfig: {
-            maxOutputTokens: classify ? 64 : 256,
-            ...(classify && { responseMimeType: 'application/json', responseJsonSchema: verdictSchema }),
+            maxOutputTokens: outputTokens ?? (classify ? 64 : 256),
+            ...(schema && { responseMimeType: 'application/json', responseJsonSchema: schema }),
           },
         },
       ]
@@ -113,11 +128,11 @@ function requestOptions(provider, model, text, instructions, classify) {
       return ['https://api.groq.com/openai/v1/chat/completions', {
         model,
         messages: [{ role: 'system', content: instructions }, { role: 'user', content: text }],
-        max_completion_tokens: classify ? 256 : 512,
-        ...(classify && {
+        max_completion_tokens: outputTokens ?? (classify ? 256 : 512),
+        ...(schema && {
           response_format: {
             type: 'json_schema',
-            json_schema: { name: 'chat_verdict', strict: true, schema: verdictSchema },
+            json_schema: { name: classify ? 'chat_verdict' : 'ball_commentary', strict: true, schema },
           },
         }),
       }]
@@ -169,8 +184,8 @@ function normalize(provider, data, classify) {
   throw new AiError('invalid_response', provider)
 }
 
-export async function callProvider(provider, config, { text, instructions, classify, fetch, timeoutMs, now, deadline }) {
-  const [url, body] = requestOptions(provider, config.model, text, instructions, classify)
+export async function callProvider(provider, config, { text, instructions, classify, fetch, timeoutMs, now, deadline, outputTokens }) {
+  const [url, body] = requestOptions(provider, config.model, text, instructions, classify, outputTokens)
   const timeout = AbortSignal.timeout(timeoutMs)
   const signal = deadline ? AbortSignal.any([deadline, timeout]) : timeout
   const auth = provider === 'gemini' ? { 'x-goog-api-key': config.key } : { Authorization: `Bearer ${config.key}` }

@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 import { useLocation } from 'react-router-dom'
-import { fetchBallsAfter, fetchMatches, registerMatchViewer } from '../services/matchApi.js'
+import { fetchBallsAfter, fetchBallsBefore, fetchMatches, registerMatchViewer } from '../services/matchApi.js'
 import { createMatchWebSocket } from '../services/matchWebSocket.js'
 import { buildMatchWebSocketUrl } from '../services/matchApi.js'
 import { MAX_RECENT_BALLS, useMatchStore } from '../stores/matchStore.js'
@@ -149,6 +149,13 @@ export function useMatchSync() {
           store.syncPredictionWindow(activeMatchId, event.predictionWindow)
           store.syncSucceeded()
           if (tracksViewer) void useChatStore.getState().refresh(activeMatchId)
+          if (store.recentBalls.some((ball) => ball.commentaryStatus === 'pending')) {
+            void fetchBallsBefore(activeMatchId, event.seq + 1, MAX_RECENT_BALLS, {
+              signal: bootstrapController?.signal,
+            })
+              .then(({ balls }) => { if (!disposed) useMatchStore.getState().applyBalls(balls) })
+              .catch(() => {})
+          }
           retryAttempts = 0
           clearReconnect()
         },
@@ -173,6 +180,9 @@ export function useMatchSync() {
           if (!disposed && tracksViewer && event.matchId === activeMatchId) {
             useChatStore.getState().receive(activeMatchId, event.message)
           }
+        },
+        onCommentary: (event) => {
+          if (!disposed) useMatchStore.getState().applyCommentary(event)
         },
         onClose: (event) => {
           if (intentionalClose) {

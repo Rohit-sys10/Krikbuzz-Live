@@ -109,7 +109,7 @@ export async function archiveEligibleBatch({
         matchId: 'demo',
         cycle: { $lt: currentMatch.cycle },
         createdAt: { $lte: cutoff },
-        commentaryStatus: { $ne: 'pending' },
+        commentaryStatus: { $nin: ['pending', 'processing'] },
       })
         .sort({ seq: 1 })
         .select({ cycle: 1, _id: 0 })
@@ -124,7 +124,7 @@ export async function archiveEligibleBatch({
         matchId: 'demo',
         cycle: oldest.cycle,
         createdAt: { $lte: cutoff },
-        commentaryStatus: { $ne: 'pending' },
+        commentaryStatus: { $nin: ['pending', 'processing'] },
       })
         .sort({ seq: 1 })
         .limit(MAX_ARCHIVE_EVENTS)

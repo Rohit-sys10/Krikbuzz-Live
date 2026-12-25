@@ -11,12 +11,27 @@ function mergeScoreboard(current, scoreboard) {
   return { ...current, ...scoreboard, overs: scoreboard.overs ?? formatOvers(scoreboard.legalBalls ?? current.legalBalls) }
 }
 
+function terminalCommentary(ball) {
+  return ball?.commentaryStatus === 'completed' || ball?.commentaryStatus === 'fallback'
+}
+
+function mergeCommentary(ball, update) {
+  if (ball.cycle !== update?.cycle || terminalCommentary(ball)) return ball
+  const { commentary, commentarySource, commentaryStatus } = update
+  return { ...ball, commentary, commentarySource, commentaryStatus }
+}
+
+function mergeReplayBall(existing, ball) {
+  return terminalCommentary(existing) ? mergeCommentary(ball, existing) : ball
+}
+
 export const useMatchStore = create((set, get) => ({
   activeMatchId: 'demo',
   currentMatch: null,
   recentBalls: [],
   historyBalls: [],
   historyHasMore: null,
+  commentaryUpdates: [],
   simulatorStatus: null,
   predictionWindow: null,
   predictionRefreshRevision: 0,
@@ -38,6 +53,7 @@ export const useMatchStore = create((set, get) => ({
         recentBalls: [],
         historyBalls: [],
         historyHasMore: null,
+        commentaryUpdates: [],
         simulatorStatus: null,
         predictionWindow: null,
         predictionRefreshRevision: state.predictionRefreshRevision + 1,
@@ -148,7 +164,8 @@ export const useMatchStore = create((set, get) => ({
       const bySequence = new Map(
         state.recentBalls.map((ball) => [`${ball.matchId}:${ball.seq}`, ball]),
       )
-      bySequence.set(`${event.matchId}:${event.seq}`, event)
+      const commentary = state.commentaryUpdates.find(({ ballSeq }) => ballSeq === event.seq)
+      bySequence.set(`${event.matchId}:${event.seq}`, mergeCommentary(event, commentary))
       const recentBalls = [...bySequence.values()]
         .sort((left, right) => left.seq - right.seq)
         .slice(-MAX_RECENT_BALLS)
@@ -156,6 +173,7 @@ export const useMatchStore = create((set, get) => ({
       return {
         currentMatch,
         recentBalls,
+        commentaryUpdates: state.commentaryUpdates.filter(({ ballSeq }) => ballSeq > event.seq),
         lastAppliedSeq: event.seq,
         syncStatus: 'live',
         isSyncing: false,
@@ -166,6 +184,22 @@ export const useMatchStore = create((set, get) => ({
     return gap
   },
 
+  applyCommentary(update) {
+    if (!terminalCommentary(update) || (update.commentaryStatus === 'completed') !== (update.commentarySource === 'ai') ||
+        !['template', 'ai'].includes(update.commentarySource) ||
+        !Number.isSafeInteger(update.ballSeq) || update.ballSeq < 1 || !Number.isSafeInteger(update.cycle) ||
+        typeof update.commentary !== 'string' || !update.commentary.length || update.commentary.length > 160) return
+    set((state) => {
+      if (update.matchId !== state.activeMatchId) return state
+      const apply = (ball) => ball.seq === update.ballSeq ? mergeCommentary(ball, update) : ball
+      if (update.ballSeq > state.lastAppliedSeq && !state.recentBalls.some(({ seq }) => seq === update.ballSeq)) {
+        if (state.commentaryUpdates.some(({ ballSeq }) => ballSeq === update.ballSeq)) return state
+        return { commentaryUpdates: [...state.commentaryUpdates, update].slice(-MAX_RECENT_BALLS) }
+      }
+      return { recentBalls: state.recentBalls.map(apply), historyBalls: state.historyBalls.map(apply) }
+    })
+  },
+
   applyBalls(incoming) {
     set((state) => {
       const bySequence = new Map(
@@ -173,7 +207,9 @@ export const useMatchStore = create((set, get) => ({
       )
       for (const ball of incoming) {
         if (ball.matchId === state.activeMatchId) {
-          bySequence.set(`${ball.matchId}:${ball.seq}`, ball)
+          const key = `${ball.matchId}:${ball.seq}`
+          const update = state.commentaryUpdates.find(({ ballSeq }) => ballSeq === ball.seq)
+          bySequence.set(key, mergeCommentary(mergeReplayBall(bySequence.get(key), ball), update))
         }
       }
       const recentBalls = [...bySequence.values()]
@@ -196,7 +232,8 @@ export const useMatchStore = create((set, get) => ({
       )
       for (const ball of incoming) {
         if (ball.matchId === state.activeMatchId) {
-          bySequence.set(`${ball.matchId}:${ball.seq}`, ball)
+          const key = `${ball.matchId}:${ball.seq}`
+          bySequence.set(key, mergeReplayBall(bySequence.get(key), ball))
         }
       }
       const historyBalls = [...bySequence.values()]

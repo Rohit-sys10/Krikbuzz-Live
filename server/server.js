@@ -9,13 +9,17 @@ import { startBallArchiveService } from './services/ballArchive.service.js'
 import { createWebSocketServer } from './services/websocket.service.js'
 import { recoverPendingPredictionSettlements } from './services/prediction.service.js'
 import { createAiService } from './services/ai.service.js'
+import { createCommentaryWorker } from './services/commentaryWorker.js'
 
 const ai = createAiService(readAiConfig(process.env), {
   onProviderFailure: ({ provider, purpose, code, status }) => {
     console.warn(`[ai] ${provider}/${purpose} ${code}${status ? ` (HTTP ${status})` : ''}`)
   },
 })
-const app = createApp({ moderateChat: ai.moderateChat })
+const commentary = createCommentaryWorker({
+  ai, enabled: env.ballCommentaryEnabled, intervalMs: env.simulatorIntervalMs,
+})
+const app = createApp({ moderateChat: ai.moderateChat, commentaryStatus: commentary.status })
 
 // The HTTP server is created separately from Express so the future WebSocket
 // server (/ws?matchId=demo&since=sequence) can attach to this same instance.
@@ -37,6 +41,7 @@ async function start() {
     )
   }
   archiveService = startBallArchiveService()
+  commentary.start()
   if (simulator.start()) {
     const state = simulator.status()
     console.log(
@@ -64,6 +69,7 @@ async function shutdown(signal) {
   }, 10_000)
   forceExit.unref()
 
+  const stoppingCommentary = commentary.stop()
   await webSocketTransport.close()
   await new Promise((resolve) => {
     server.close(resolve)
@@ -72,6 +78,7 @@ async function shutdown(signal) {
 
   await simulator.stop()
   await archiveService?.stop()
+  await stoppingCommentary
 
   if (database) {
     await database.close()

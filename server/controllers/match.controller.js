@@ -5,6 +5,7 @@ import { simulator } from '../services/simulator.service.js'
 import { calculateRunRate, formatOvers } from '../utils/cricket.utils.js'
 import { HttpError } from '../utils/HttpError.js'
 import { broadcastMatchEvent } from '../services/websocket.service.js'
+import { publicCommentary } from '../services/commentaryFacts.js'
 
 function publicPlayerStats(stats = []) {
   return stats.map(({ playerId, batting, bowling }) => ({
@@ -89,7 +90,7 @@ function publicBall(ball) {
     batter: ball.batter,
     bowler: ball.bowler,
     scoreAfter: ball.scoreAfter,
-    commentary: ball.commentary,
+    ...publicCommentary(ball),
   }
 }
 

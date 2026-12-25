@@ -5,6 +5,7 @@ import { BallArchive } from '../models/BallArchive.js'
 import { Match } from '../models/Match.js'
 import { readArchivedAndLiveBallsAfter, readBallsBefore } from './ballArchive.service.js'
 import { runMatchTransaction, serializeMatchWrite } from './matchWrite.js'
+import { commentaryChoices } from './commentaryFacts.js'
 import { applyDelivery } from '../engines/cricket.engine.js'
 import {
   calculateRunRate,
@@ -231,12 +232,12 @@ export async function listBallsBefore(matchId, before, limit = 60) {
   return readBallsBefore(normalizeMatchId(matchId), before, limit)
 }
 
-export async function processDelivery(matchId, deliveryOutcome) {
+export async function processDelivery(matchId, deliveryOutcome, { commentaryEnabled = env.ballCommentaryEnabled } = {}) {
   const normalizedMatchId = normalizeMatchId(matchId)
-  return serializeMatchWrite(normalizedMatchId, () => persistDelivery(normalizedMatchId, deliveryOutcome))
+  return serializeMatchWrite(normalizedMatchId, () => persistDelivery(normalizedMatchId, deliveryOutcome, commentaryEnabled))
 }
 
-async function persistDelivery(normalizedMatchId, deliveryOutcome) {
+async function persistDelivery(normalizedMatchId, deliveryOutcome, commentaryEnabled) {
   let ballId
   const result = await runMatchTransaction(async (session) => {
     const match = await Match.findOne({ matchId: normalizedMatchId }).session(session).lean()
@@ -263,6 +264,9 @@ async function persistDelivery(normalizedMatchId, deliveryOutcome) {
     }
 
     const { event, state, transition } = applyDelivery(match, deliveryOutcome)
+    event.commentary = commentaryChoices(event)[0]
+    event.commentarySource = 'template'
+    event.commentaryStatus = commentaryEnabled ? 'pending' : 'fallback'
     if (event.seq !== lastCommittedSeq + 1) {
       throw new Error('The engine generated a sequence other than last committed seq plus one.')
     }

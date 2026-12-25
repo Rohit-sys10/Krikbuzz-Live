@@ -37,6 +37,7 @@ beforeEach(() => {
     recentBalls: [],
     historyBalls: [],
     historyHasMore: null,
+    commentaryUpdates: [],
     simulatorStatus: null,
     predictionWindow: null,
     predictionRefreshRevision: 0,
@@ -50,6 +51,25 @@ beforeEach(() => {
 })
 
 describe('match store WebSocket application', () => {
+  it('applies a sequence-linked commentary update without moving the ball cursor or accepting stale text', () => {
+    const state = useMatchStore.getState()
+    const pending = {
+      ...ball(1), commentary: '1 run off the bat.', commentarySource: 'template', commentaryStatus: 'pending',
+    }
+    const update = {
+      matchId: 'demo', cycle: 1, ballSeq: 1,
+      commentary: '1 run to the batter.', commentarySource: 'ai', commentaryStatus: 'completed',
+    }
+    state.applyCommentary(update)
+    expect(useMatchStore.getState().lastAppliedSeq).toBe(0)
+    state.applyLiveBallEvent(pending)
+    state.applyBalls([pending])
+    state.applyCommentary({ ...update, commentary: 'Stale message.' })
+    expect(useMatchStore.getState().lastAppliedSeq).toBe(1)
+    expect(useMatchStore.getState().recentBalls[0]).toMatchObject({
+      commentary: update.commentary, commentaryStatus: 'completed',
+    })
+  })
   it('deduplicates already-applied and stale events', () => {
     expect(useMatchStore.getState().applyLiveBallEvent(ball(1))).toBeNull()
     expect(useMatchStore.getState().applyLiveBallEvent(ball(1))).toBeNull()

@@ -2,6 +2,7 @@ import mongoose from 'mongoose'
 
 export const EXTRA_TYPES = ['wide', 'no-ball', 'bye', 'leg-bye']
 export const DISMISSAL_TYPES = ['bowled', 'caught', 'lbw', 'run-out', 'stumped', 'hit-wicket']
+export const MAX_COMMENTARY_LENGTH = 160
 
 function integerField({ min = 0, max } = {}) {
   const field = {
@@ -59,13 +60,23 @@ const ballSchema = new mongoose.Schema(
     batter: { type: playerRefSchema, required: true },
     bowler: { type: playerRefSchema, required: true },
     scoreAfter: { type: scoreAfterSchema, required: true },
-    commentary: { type: String, default: null, trim: true, maxlength: 1000 },
+    commentary: {
+      type: String, default: null, trim: true, maxlength: 1000,
+      validate: {
+        validator(text) { return !this.commentarySource || (typeof text === 'string' && text.length <= MAX_COMMENTARY_LENGTH) },
+        message: 'Sourced commentary must be at most 160 characters.',
+      },
+    },
     commentaryStatus: {
       type: String,
-      enum: ['not-requested', 'pending', 'ready', 'failed'],
+      enum: ['not-requested', 'ready', 'failed', 'pending', 'processing', 'completed', 'fallback'],
       default: 'not-requested',
       required: true,
     },
+    commentarySource: { type: String, enum: ['template', 'ai'] },
+    commentaryAttempts: { ...integerField({ max: 2 }), required: false },
+    commentaryLeaseUntil: Date,
+    commentaryClaim: String,
   },
   { timestamps: true },
 )
@@ -97,5 +108,8 @@ ballSchema.pre('validate', function validateDeliveryOutcome() {
 
 ballSchema.index({ matchId: 1, seq: 1 }, { unique: true })
 ballSchema.index({ matchId: 1, cycle: 1, innings: 1, over: 1, seq: 1 })
+ballSchema.index({ commentaryStatus: 1, createdAt: 1, _id: 1 }, {
+  partialFilterExpression: { commentaryStatus: { $in: ['pending', 'processing'] } },
+})
 
 export const Ball = mongoose.model('Ball', ballSchema)

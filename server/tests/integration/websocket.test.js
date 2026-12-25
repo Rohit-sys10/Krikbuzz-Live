@@ -6,6 +6,7 @@ import { Match } from '../../models/Match.js'
 import { Prediction } from '../../models/Prediction.js'
 import { User } from '../../models/User.js'
 import { initializeDemoMatch, processDelivery } from '../../services/match.service.js'
+import { createCommentaryWorker } from '../../services/commentaryWorker.js'
 import { createWebSocketServer } from '../../services/websocket.service.js'
 import { clearDatabase, startTestDatabase } from '../helpers/testDb.js'
 
@@ -122,6 +123,45 @@ describe('WebSocket match transport', () => {
     expect(result.event.seq).toBe(firstEvent.seq)
 
     await Promise.all([closeSocket(first), closeSocket(second)])
+  })
+
+  it('broadcasts committed balls and replay while commentary is pending, then sends a separate update', async () => {
+    const socket = await connect('/ws?matchId=demo&since=0')
+    await socket.syncPromise
+    let release
+    let started
+    const generating = new Promise((resolve) => { started = resolve })
+    const worker = createCommentaryWorker({
+      enabled: true, intervalMs: 2500,
+      now: () => Date.now() + 21_000,
+      ai: {
+        commentaryTarget: () => 1,
+        generateBallCommentary: () => new Promise((resolve) => { release = resolve; started() }),
+      },
+    })
+    let work
+    try {
+      const first = nextMessage(socket, ({ type }) => type === 'ball')
+      await processDelivery('demo', { batRuns: 0 }, { commentaryEnabled: true })
+      expect(await first).toMatchObject({ seq: 1, commentaryStatus: 'pending', commentary: 'Dot ball.' })
+      work = worker.runOnce()
+      await generating
+      const second = nextMessage(socket, ({ type }) => type === 'ball')
+      await processDelivery('demo', { batRuns: 1 })
+      expect(await second).toMatchObject({ seq: 2, commentaryStatus: 'fallback' })
+      const update = nextMessage(socket, ({ type }) => type === 'commentary')
+      release(new Map([[1, 'No run off that delivery.']]))
+      await work
+      expect(await update).toMatchObject({ ballSeq: 1, commentaryStatus: 'completed', commentarySource: 'ai' })
+      const replay = await connect('/ws?matchId=demo&since=0')
+      const persisted = nextMessage(replay, ({ type, seq }) => type === 'ball' && seq === 1)
+      expect(await persisted).toMatchObject({ commentary: 'No run off that delivery.', commentaryStatus: 'completed' })
+      await closeSocket(replay)
+    } finally {
+      release?.(new Map())
+      await work
+      await closeSocket(socket)
+    }
   })
 
   it('publishes only one ball when a committed delivery loses its commit acknowledgement', async () => {

@@ -4,6 +4,7 @@ import { Match } from '../models/Match.js'
 import { matchIdSchema } from '../validators/match.validator.js'
 import { readArchivedAndLiveBallsAfterPage } from './ballArchive.service.js'
 import { getPredictionWindow } from './prediction.service.js'
+import { publicCommentary } from './commentaryFacts.js'
 
 const OPEN = WebSocket.OPEN
 const REPLAY_BATCH_SIZE = 500
@@ -35,7 +36,7 @@ function publicBallEvent(ball) {
     batter: ball.batter,
     bowler: ball.bowler,
     scoreAfter: ball.scoreAfter,
-    commentary: ball.commentary,
+    ...publicCommentary(ball),
     publishedAtMs: ball.createdAt instanceof Date
       ? ball.createdAt.getTime()
       : typeof ball.createdAt === 'number'
@@ -144,8 +145,11 @@ export function createWebSocketServer(httpServer, {
         continue
       }
       try {
-        if (event?.type === 'chat') {
-          // Chat has its own history endpoint and never enters the ball replay buffer.
+        if (event?.type === 'commentary' && socket.replaying) {
+          if (socket.pendingCommentary.size < 60) socket.pendingCommentary.set(event.ballSeq, event)
+          continue
+        }
+        if (event?.type === 'chat' || event?.type === 'commentary') {
           if (socket.bufferedAmount <= backpressureBytes) {
             socket.send(payload)
             sent += 1
@@ -272,6 +276,7 @@ export function createWebSocketServer(httpServer, {
     socket.since = parsed.since
     socket.latestDelivered = parsed.since
     socket.pendingEvents = new Map()
+    socket.pendingCommentary = new Map()
     socket.replaying = true
     socket.replayClosed = false
     register(parsed.matchId, socket)
@@ -282,6 +287,7 @@ export function createWebSocketServer(httpServer, {
     socket.on('close', () => {
       socket.replayClosed = true
       socket.pendingEvents?.clear()
+      socket.pendingCommentary?.clear()
       unregister(parsed.matchId, socket)
     })
     socket.on('error', (error) => {
@@ -402,6 +408,11 @@ export function createWebSocketServer(httpServer, {
           seq: socket.latestDelivered,
           predictionWindow: getPredictionWindow(currentMatch),
         }))
+        for (const event of socket.pendingCommentary.values()) {
+          if (socket.readyState !== OPEN || socket.bufferedAmount > backpressureBytes) break
+          socket.send(JSON.stringify(event))
+        }
+        socket.pendingCommentary.clear()
       } catch (error) {
         logger.error?.(`[websocket] Replay failed for match ${parsed.matchId}.`, error)
         closeSocket(socket, 1011, 'Replay unavailable')

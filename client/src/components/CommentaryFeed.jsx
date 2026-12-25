@@ -119,7 +119,7 @@ export function CommentaryFeed({ className }) {
       }
     >
       <p className="mb-3 text-xs leading-relaxed text-muted">
-        Delivery details come from the match record. AI-generated commentary is not available yet.
+        Commentary starts with the recorded delivery. AI may select a different wording when capacity is available.
       </p>
       {groups.length === 0 ? (
         <p className="rounded-lg border border-dashed border-line p-4 text-sm text-muted" role="status">

@@ -71,10 +71,11 @@ export async function fetchBallsAfter(matchId, since = 0, { signal } = {}) {
   return data.balls
 }
 
-export async function fetchBallsBefore(matchId, before, limit = 60) {
+export async function fetchBallsBefore(matchId, before, limit = 60, { signal } = {}) {
   const encodedMatchId = encodeURIComponent(matchId)
   const { data } = await api.get(`/matches/${encodedMatchId}/balls/history`, {
     params: { before, limit },
+    ...(signal ? { signal } : {}),
   })
   return data
 }
