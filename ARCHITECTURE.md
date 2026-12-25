@@ -290,7 +290,8 @@ scoring logic or access models directly from route handlers.
 | `POST /api/matches/:id/predictions`                 | Implemented; fan Bearer auth; body `{ innings, over, bucket }`; cycle/innings-scoped uniqueness and transaction-serialized prediction window. |
 | `GET /api/matches/:id/predictions`                  | Implemented; fan Bearer auth; returns only the caller's persisted predictions. |
 | `GET /api/matches/:id/leaderboard`                  | Implemented; public all-cycle aggregate with deterministic ties and privacy-safe fan projection. |
-| `POST /api/matches/:id/chat`                        | Future; authenticated, 280-character limit, moderation and rate limiting. |
+| `POST /api/matches/:id/chat`                        | Bearer auth and trimmed `{ text }` up to 280 characters. Approved messages persist before broadcast and return `201 { message }`. Returns `422` for rejection, `503` without a reliable decision and `429` with `Retry-After` beyond five validated account attempts per rolling ten seconds. |
+| `GET /api/matches/:id/chat`                         | Public approved match history across cycles, newest first. Returns `{ messages, nextCursor }`, with optional `before` and `limit` (20 default, 50 maximum). |
 | `POST /api/matches/:id/ask`                         | Future; read verified stored match data and refuse unsupported questions. |
 | `GET /ws?matchId=demo&since=sequence`               | Implemented; attached native `ws` transport publishes committed ball events, replays archived/live balls after the cursor in bounded batches, and merges/deduplicates buffered live events using the sequence high-watermark. |
 
@@ -303,6 +304,14 @@ cursor-based synchronization primitive. WebSocket `ball` events retain strictly 
 sequences; `prediction-window`, `leaderboard` and simulator events are sequence-free and are never
 applied as ball events. Reconnect sync includes the current prediction window; leaderboard state is
 reloaded from REST.
+
+Match-scoped `chat` events carry the approved persisted message and its server-assigned identity and
+timestamp. They are sequence-free. Chat moderation is awaited on the submission path independently
+of simulation and ball persistence. The backend sends only validated chat text to moderation, keeps
+classifier instructions in the system message, and requires a single structured verdict from the
+optional classifier. Missing, uncertain and malformed decisions fail closed. The credential guard
+blocks configured secret values and recognizable formats in text. Arbitrary secrets in free text
+may evade pattern detection.
 
 ## 6. Frontend architecture
 
@@ -377,8 +386,9 @@ App.jsx: restoreSession() once + one app-level useMatchSync()
   - Navigation: buttons call `scrollToSection(id)` (respects `prefers-reduced-motion`); Fan Chat /
     Ask items open the interaction panel on the matching tab and expand it; MobileNavigation
     mirrors primary actions with a fixed bottom bar and `padding-bottom` reserved on `<main>`.
-- **Unimplemented feature panels**: Fan Chat and Ask the Match retain their dashboard sections
-  with honest disabled or empty states; they contain no fabricated messages or answers.
+- **Match interaction** uses the shared socket and approved REST history for Fan Chat. The store
+  deduplicates POST, WebSocket and history messages by persisted ID, with bounded REST catch-up
+  on reconnect. React renders sender names and message text as text. Ask the Match is disabled.
 - **Component inventory**: `Navbar`, `MobileNavigation`, `AuthForm`, `ProtectedRoute`,
   `MatchStatusBar`, `MobileScoreBar`, `Scoreboard`, `PlayerStats`, `CurrentOver`, `CommentaryFeed`,
   `InteractionPanel`, `FanChat`, `AskMatch`, `PredictionCard`, `MiniLeaderboard`, `StatusBadge`,

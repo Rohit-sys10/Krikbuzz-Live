@@ -57,6 +57,7 @@ export function createChatStore({
       if (get().matchId === matchId) return
       refreshRequest?.abort()
       olderRequest?.abort()
+      refreshRequest = undefined
       lastHistoryHead = undefined
       sendVersion += 1
       set({ matchId, ...emptyChat, ...composer, retryAt: get().retryAt })
@@ -83,6 +84,7 @@ export function createChatStore({
 
     async refresh(matchId) {
       if (get().matchId !== matchId) return
+      const initialRefresh = !refreshRequest
       refreshRequest?.abort()
       const request = new AbortController()
       refreshRequest = request
@@ -101,7 +103,7 @@ export function createChatStore({
           head ??= batch.at(-1)
           incoming = mergeMessages(incoming, batch, matchId)
           before = page.nextCursor
-          if (!before || baseline === undefined || batch.length === 0 ||
+          if (!before || initialRefresh || batch.length === 0 ||
               (baseline && compareMessages(batch[0], baseline) <= 0)) break
         }
 

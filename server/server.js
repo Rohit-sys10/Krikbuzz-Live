@@ -11,7 +11,9 @@ import { recoverPendingPredictionSettlements } from './services/prediction.servi
 import { createAiService } from './services/ai.service.js'
 
 const ai = createAiService(readAiConfig(process.env), {
-  onConfigurationError: ({ provider, code }) => console.warn(`[ai] ${provider}: ${code}`),
+  onProviderFailure: ({ provider, purpose, code, status }) => {
+    console.warn(`[ai] ${provider}/${purpose} ${code}${status ? ` (HTTP ${status})` : ''}`)
+  },
 })
 const app = createApp({ moderateChat: ai.moderateChat })
 

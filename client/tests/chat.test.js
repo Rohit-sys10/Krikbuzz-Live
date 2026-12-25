@@ -178,6 +178,21 @@ it('ignores superseded refreshes and responses from an old match', async () => {
   expect(store.getState()).toMatchObject({ matchId: 'other', messages: [], historyStatus: 'idle' })
 })
 
+it('recovers two pages when the first history request failed before a reconnect', async () => {
+  const saved = Array.from({ length: 75 }, (_, index) => message(75 - index))
+  const fetchHistory = vi.fn()
+    .mockRejectedValueOnce(new Error('Disconnected'))
+    .mockResolvedValueOnce(page(saved.slice(0, 50), 'page-two'))
+    .mockResolvedValueOnce(page(saved.slice(50)))
+  const store = setup({ fetchHistory })
+  await store.getState().refresh('demo')
+  expect(store.getState().historyStatus).toBe('error')
+  store.getState().receive('demo', message(75))
+  await store.getState().refresh('demo')
+  expect(fetchHistory.mock.calls[2][1].before).toBe('page-two')
+  expect(store.getState().messages).toEqual(saved.reverse())
+})
+
 it('bounds the live view, pages older records and returns to the current live messages', async () => {
   const fetchHistory = vi.fn().mockResolvedValue(page([message(2), message(1)], 'still-older'))
   const store = setup({ fetchHistory })

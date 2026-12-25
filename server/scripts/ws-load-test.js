@@ -45,7 +45,6 @@ async function main() {
   }
   if (!/^wss?:\/\//i.test(WS_BASE)) throw new Error('WS_TEST_URL must use ws:// or wss://.')
 
-  const startedAt = Date.now()
   const matches = await fetchJson(`${HTTP_BASE}/matches`)
   const match = matches.matches.find((candidate) => candidate.matchId === 'demo')
   if (!match) throw new Error('The demo match was not available.')
@@ -53,20 +52,17 @@ async function main() {
 
   const clients = []
   const latencies = []
-  let liveSequenceFloor = knownSequence
-
-  async function openClient(index, since) {
+  async function openClient(index, since, previous) {
     return new Promise((resolve, reject) => {
       const socket = new WebSocket(connectionUrl(since))
       const state = {
         index,
         socket,
         lastSeq: since,
-        sequences: new Set(),
-        duplicates: 0,
-        outOfOrder: 0,
+        sequences: previous?.sequences ?? new Set(),
+        duplicates: previous?.duplicates ?? 0,
+        outOfOrder: previous?.outOfOrder ?? 0,
         missing: [],
-        latencies: [],
         synchronized: false,
       }
       socket.on('message', (data) => {
@@ -83,15 +79,14 @@ async function main() {
         else state.sequences.add(event.seq)
         if (event.seq < state.lastSeq) state.outOfOrder += 1
         state.lastSeq = Math.max(state.lastSeq, event.seq)
-        if (Number.isSafeInteger(event.publishedAtMs) && event.seq > liveSequenceFloor) {
+        if (state.synchronized && Number.isSafeInteger(event.publishedAtMs)) {
           const latency = Math.max(0, Date.now() - event.publishedAtMs)
-          state.latencies.push(latency)
           latencies.push(latency)
         }
       })
       socket.on('error', reject)
       socket.on('close', () => {
-        if (!state.closedByTest && Date.now() - startedAt < TEST_TIMEOUT_MS) {
+        if (!state.closedByTest) {
           state.unexpectedClose = true
         }
       })
@@ -108,13 +103,17 @@ async function main() {
   }
   await Promise.all(clients.map((client) => client.waitForSync()))
 
-  for (let elapsed = 0; elapsed < TEST_TIMEOUT_MS && liveSequenceFloor < knownSequence + OBSERVE_DELIVERIES; elapsed += 250) {
-    const latest = await fetchJson(`${HTTP_BASE}/matches`)
-    const demo = latest.matches.find((candidate) => candidate.matchId === 'demo')
-    if (demo) liveSequenceFloor = Math.max(liveSequenceFloor, demo.lastSeq)
-    if (demo && demo.lastSeq >= knownSequence + OBSERVE_DELIVERIES) break
-    await sleep(250)
+  async function waitForSequence(target) {
+    for (;;) {
+      const latest = await fetchJson(`${HTTP_BASE}/matches`)
+      const sequence = latest.matches.find((candidate) => candidate.matchId === 'demo')?.lastSeq
+      if (sequence >= target) return sequence
+      await sleep(250)
+    }
   }
+
+  await waitForSequence(knownSequence + OBSERVE_DELIVERIES)
+  while (clients.some((client) => client.lastSeq < knownSequence + OBSERVE_DELIVERIES)) await sleep(25)
 
   const reconnectClients = clients.slice(0, RECONNECT_COUNT)
   for (const client of reconnectClients) {
@@ -123,24 +122,17 @@ async function main() {
   }
   await new Promise((resolve) => setTimeout(resolve, 300))
 
-  while (liveSequenceFloor < knownSequence + OBSERVE_DELIVERIES + 3) {
-    const latest = await fetchJson(`${HTTP_BASE}/matches`)
-    const demo = latest.matches.find((candidate) => candidate.matchId === 'demo')
-    if (demo) liveSequenceFloor = demo.lastSeq
-    if (liveSequenceFloor >= knownSequence + OBSERVE_DELIVERIES + 3) break
-    await sleep(250)
-  }
+  await waitForSequence(Math.max(...reconnectClients.map((client) => client.lastSeq)) + 3)
 
   for (const client of reconnectClients) {
-    const reconnected = await openClient(client.index, client.lastSeq)
-    reconnected.closedByTest = false
+    const reconnected = await openClient(client.index, client.lastSeq, client)
     clients[client.index] = reconnected
   }
   await Promise.all(reconnectClients.map((client) => clients[client.index].waitForSync()))
   await sleep(1500)
 
-  const expected = await fetchJson(`${HTTP_BASE}/matches`)
-  const finalSequence = expected.matches.find((candidate) => candidate.matchId === 'demo')?.lastSeq
+  const finalSequence = await waitForSequence(knownSequence + OBSERVE_DELIVERIES + 4)
+  while (clients.some((client) => client.lastSeq < finalSequence)) await sleep(25)
   const expectedSequences = []
   for (let seq = knownSequence + 1; seq <= finalSequence; seq += 1) expectedSequences.push(seq)
 
@@ -164,6 +156,8 @@ async function main() {
 
   const stats = latencyStats(latencies)
   const violations = latencies.filter((latency) => latency > 1000).length
+  const unexpectedCloses = clients.filter((client) => client.unexpectedClose).length +
+    reconnectClients.filter((client) => client.unexpectedClose).length
   console.log(JSON.stringify({
     configuredEndpoint: WS_BASE,
     clientCount: CLIENT_COUNT,
@@ -177,13 +171,19 @@ async function main() {
     missingDeliveries: missingTotal,
     duplicateDeliveries: duplicateTotal,
     outOfOrderEvents: outOfOrderTotal,
-    unexpectedCloses: clients.filter((client) => client.unexpectedClose).length,
+    unexpectedCloses,
   }, null, 2))
 
-  if (missingTotal || duplicateTotal || outOfOrderTotal || violations) process.exitCode = 1
+  if (missingTotal || duplicateTotal || outOfOrderTotal || violations || unexpectedCloses || !latencies.length) {
+    process.exitCode = 1
+  }
 }
 
+const deadline = setTimeout(() => {
+  console.error(`WebSocket load test exceeded ${TEST_TIMEOUT_MS} ms.`)
+  process.exit(1)
+}, TEST_TIMEOUT_MS)
 main().catch((error) => {
   console.error(error.message)
-  process.exitCode = 1
-})
+  process.exit(1)
+}).finally(() => clearTimeout(deadline))

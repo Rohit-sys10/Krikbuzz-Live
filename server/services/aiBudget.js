@@ -3,12 +3,13 @@ const DAY = 24 * 60 * MINUTE
 const pacificDate = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', dateStyle: 'short' })
 
 export class AiError extends Error {
-  constructor(code, provider, { retryAt, retryable = false } = {}) {
+  constructor(code, provider, { retryAt, retryable = false, status } = {}) {
     super(`AI provider ${provider}: ${code}`)
     this.code = code
     this.provider = provider
     this.retryAt = retryAt
     this.retryable = retryable
+    this.status = status
   }
 }
 
@@ -70,7 +71,8 @@ export function createProviderGate(provider, config, { now, sleep }) {
   let configurationError
   let scheduledRetry = false
 
-  async function dispatch(purpose, send, mayRetry) {
+  async function dispatch(purpose, send, mayRetry, deadline) {
+    if (deadline?.aborted) throw new AiError('deadline', provider)
     const time = now()
     if (configurationError) throw configurationError
     if (time < cooldown) throw new AiError('cooldown', provider, { retryAt: cooldown })
@@ -107,12 +109,15 @@ export function createProviderGate(provider, config, { now, sleep }) {
       active -= 1
     }
     try {
-      await sleep(retryDelay)
-      return await dispatch(purpose, send, false)
+      await sleep(retryDelay, deadline)
+      return await dispatch(purpose, send, false, deadline)
+    } catch (error) {
+      if (deadline?.aborted) throw new AiError('deadline', provider)
+      throw error
     } finally {
       scheduledRetry = false
     }
   }
 
-  return (purpose, send) => dispatch(purpose, send, true)
+  return (purpose, send, deadline) => dispatch(purpose, send, true, deadline)
 }

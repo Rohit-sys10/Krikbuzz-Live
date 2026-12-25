@@ -1,4 +1,5 @@
 import http from 'node:http'
+import jwt from 'jsonwebtoken'
 import request from 'supertest'
 import { WebSocket } from 'ws'
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest'
@@ -10,6 +11,7 @@ import { readAiConfig } from '../../config/ai.js'
 import { env } from '../../config/env.js'
 import { createAiService } from '../../services/ai.service.js'
 import { initializeDemoMatch, processDelivery } from '../../services/match.service.js'
+import { createSimulator } from '../../services/simulator.service.js'
 import { createWebSocketServer } from '../../services/websocket.service.js'
 import { signToken } from '../../utils/token.js'
 import { clearDatabase, startTestDatabase } from '../helpers/testDb.js'
@@ -99,18 +101,63 @@ it('counts rejected attempts across concurrent requests and reopens at the slidi
   const clock = vi.spyOn(Date, 'now').mockReturnValue(then)
   moderateChat.mockResolvedValue(false)
   try {
-    const responses = await Promise.all(Array.from({ length: 7 }, () => post('Synthetic rejection')))
+    const tabTokens = [signToken(user), jwt.sign({ sub: user.id, role: user.role }, env.jwtSecret, { expiresIn: '2h' })]
+    expect(tabTokens[0]).not.toBe(tabTokens[1])
+    const otherFan = await User.create({
+      name: 'Another Fan', email: 'other@example.test', passwordHash: 'test-only-hash',
+    })
+    const responses = await Promise.all(Array.from({ length: 7 }, (_, index) =>
+      post('Synthetic rejection', { token: tabTokens[index % tabTokens.length] })))
     expect(responses.map(({ status }) => status).sort()).toEqual([422, 422, 422, 422, 422, 429, 429])
     clock.mockReturnValue(then + 9999)
     const limited = await post('Synthetic rejection')
     expect(limited.status).toBe(429)
     expect(limited.headers['retry-after']).toBe('1')
+    expect((await post('Synthetic rejection', { token: signToken(otherFan) })).status).toBe(422)
     clock.mockReturnValue(then + 10_000)
     expect((await post('Synthetic rejection')).status).toBe(422)
-    expect(moderateChat).toHaveBeenCalledTimes(6)
+    expect(moderateChat).toHaveBeenCalledTimes(7)
     expect(await ChatMessage.countDocuments()).toBe(0)
   } finally {
     clock.mockRestore()
+  }
+})
+
+it('persists and streams automatic balls while provider moderation is pending', async () => {
+  let release
+  const fetch = vi.fn(() => new Promise((resolve) => { release = resolve }))
+  const ai = createAiService(readAiConfig({
+    OPENAI_MODERATION_API_KEY: 'synthetic-key',
+    OPENAI_MODERATION_MODEL: 'omni-moderation-latest',
+    OPENAI_MODERATION_RPM: '1',
+    OPENAI_MODERATION_RPD: '1',
+  }), { fetch })
+  const server = http.createServer(createApp({ moderateChat: ai.moderateChat }))
+  const transport = createWebSocketServer(server)
+  const simulator = createSimulator({ enabled: true, intervalMs: 40, randomSource: () => 0 })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  let pending
+  try {
+    const demo = watchChat(server, 'demo')
+    await demo.seen('sync')
+    pending = post('Good over', { target: server }).then((response) => response)
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1))
+    simulator.start()
+    await vi.waitFor(() => {
+      expect(demo.events.filter(({ type }) => type === 'ball').length).toBeGreaterThanOrEqual(2)
+    })
+    await simulator.stop()
+    expect((await Match.findById(match._id)).lastSeq).toBeGreaterThanOrEqual(2)
+    expect(await ChatMessage.countDocuments()).toBe(0)
+    release(Response.json({}, { status: 503 }))
+    expect((await pending).status).toBe(503)
+    expect(fetch).toHaveBeenCalledTimes(1)
+  } finally {
+    release?.(Response.json({}, { status: 503 }))
+    await pending
+    await simulator.stop()
+    await transport.close()
+    await new Promise((resolve) => server.close(resolve))
   }
 })
 

@@ -9,7 +9,8 @@ a production-shaped MERN stack.
 > endpoints, WebSocket live/replay delivery, the synchronized protected dashboard, JWT auth, role
 > checks and admin provisioning. Prediction submission, server-side over locking and settlement,
 > restart recovery, the cross-cycle leaderboard and their dashboard integrations are implemented.
-> Fan chat, Ask the Match and AI remain future work with honest disabled or empty states.
+> Fan Chat includes moderated submission, approved history and live WebSocket updates.
+> AI commentary and Ask the Match remain pending.
 
 ## Tech stack
 
@@ -19,7 +20,8 @@ a production-shaped MERN stack.
 | Backend  | Node.js, Express 5, JavaScript ES Modules, MongoDB + Mongoose, JWT, bcrypt, Zod         |
 | Testing  | Vitest, Supertest, `mongodb-memory-server` (isolated test database)                     |
 
-Deferred on purpose: Gemini/Groq, Redis Pub/Sub. Native `ws` is implemented for Modules 3.1–3.4.
+The backend supports OpenAI moderation, Gemini generation and optional Groq generation fallback.
+Redis Pub/Sub remains deferred.
 
 ## Folder structure
 
@@ -373,8 +375,8 @@ The dashboard retains its original layout and scroll-linked sections: `Live Matc
 `Ball-by-Ball Commentary`, `Predictions`, `Leaderboard`, `Match Interaction` (Fan Chat + Ask the
 Match tabs) and `Administrator Controls` (rendered only for administrators). The prediction card
 uses the authenticated tab user's persisted predictions and authoritative prediction-window events;
-the leaderboard card renders public API rankings. Fan Chat and Ask the Match remain honest empty or
-disabled states.
+the leaderboard card renders public API rankings. Fan Chat uses approved match history and the
+shared match socket. Ask the Match remains disabled.
 
 Desktop uses consistent 65/35 grid rows: live scoreboard with predictions, scorecard with
 leaderboard, then commentary with match interaction. Mobile stacks those same cards into one column;
@@ -401,11 +403,27 @@ Tokens live in `client/src/index.css` (Tailwind v4 `@theme`):
 Typography: Manrope (display, via `font-display`) and Inter (body). Dark mode only in this phase.
 All score numerals use `tabular-nums`.
 
+## Fan Chat and AI configuration
+
+Authenticated `POST /api/matches/:id/chat` accepts `{ text }` (1–280 characters after trimming).
+Approved submissions return `201 { message }`; moderation rejection returns `422`, and an
+unavailable decision returns `503`. Each account has five validated attempts per rolling ten seconds
+across tabs and matches, with `Retry-After` on `429`. Public `GET /api/matches/:id/chat` serves approved
+messages newest first with a `before` cursor and a page size of 20 by default (maximum 50). The
+dashboard merges POST, history and live messages by ID and recovers up to 100 recent messages on reconnect.
+
+Configure provider keys, model IDs and RPM/RPD caps in the backend environment using the names in
+`.env.example`. Keep keys out of `VITE_` variables. A provider with incomplete configuration is
+disabled. Set `AI_MODERATION_FALLBACK` to `gemini` or `groq` to enable a configured structured
+classifier when OpenAI cannot decide. A confirmed rejection is final. Provider concurrency, deadline
+and per-purpose caps are configurable. Each provider has at most one scheduled retry, and requests
+over concurrency are shed. Chat limits and local provider counters are per process and reset at restart.
+
 ## Testing and build checks
 
 ```bash
-cd server && npm test       # Vitest + Supertest, 170 tests
-cd client && npm test       # Vitest, 19 tests
+cd server && npm test       # Vitest + Supertest
+cd client && npm test       # Vitest
 cd client && npm run build  # Vite production build
 ```
 
@@ -429,8 +447,12 @@ illegal first deliveries, race with over start, cycle identity, extras, shortene
 settlement/recovery and privacy-safe leaderboard ranking. WebSocket tests cover multi-client ball,
 prediction-window and leaderboard events plus replay/reconnect ordering. Client tests verify API
 contracts, tab-local auth, stale-window rejection and keeping non-ball events out of ball sequences.
-The WebSocket load script is opt-in and targets a configured local/authorized server; it was not run
-as part of this test suite. Vite reports the existing advisory for the >500 kB JavaScript chunk.
+Module 5.4 passed 191 backend and 30 frontend tests and the production build. Provider responses
+were mocked. Separate deterministic checks exercised sender expiry and the one-retry limit under
+concurrent calls. The bounded loopback benchmark used an isolated
+replica set, 50 clients and 10 reconnects. Across 12 deliveries and 570 live latency samples, p95
+was 8 ms and max was 9 ms, with zero missing, duplicate or out-of-order deliveries, unexpected
+closes or samples above one second. Vite reports the existing advisory for the >500 kB JavaScript chunk.
 
 ## Frontend match synchronization
 
@@ -461,7 +483,6 @@ boundary.
 ## Intentionally deferred
 
 - Additional simulator owners / distributed coordination (one simulator-owning backend instance only)
-- Fan chat persistence, moderation and rate limiting
 - Ask the Match verified-data Q&A
 - AI commentary generation workers and full commentary page
 - Refresh tokens, auth rate limiting, password reset
@@ -476,14 +497,11 @@ boundary.
   only after validating the deployment database and its transaction support.
 - No refresh-token rotation; when the JWT expires the fan signs in again.
 - Auth endpoints have validation but no rate limiting yet.
-- Chat and Ask the Match remain disabled/empty until their respective APIs are implemented.
+- Sending chat requires a reliable moderation decision from a configured provider.
 
 ## Suggested next module
 
-**Next feature work:** implement chat moderation or Ask the Match as separate modules. Prediction
-submission, locking, settlement, leaderboard aggregation and their dashboard integration are
-complete; preserve the single WebSocket synchronizer and existing API contracts when extending
-feature panels.
+Module 6 AI commentary is next. Ask the Match remains pending.
 
 See [ARCHITECTURE.md](./ARCHITECTURE.md) for data model conventions, auth design, request flow and
 the implemented Module 3/4 contracts.

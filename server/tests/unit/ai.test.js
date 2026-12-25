@@ -42,10 +42,11 @@ function setup({ overrides = {}, fetch = vi.fn(), start = 0 } = {}) {
   let now = start
   const wait = vi.fn(async (ms) => { now += ms })
   const onConfigurationError = vi.fn()
+  const onProviderFailure = vi.fn()
   const service = createAiService(readAiConfig({ ...settings, ...overrides }), {
-    fetch, now: () => now, wait, onConfigurationError,
+    fetch, now: () => now, wait, onConfigurationError, onProviderFailure,
   })
-  return { service, fetch, wait, onConfigurationError, advance: (ms) => { now += ms } }
+  return { service, fetch, wait, onConfigurationError, onProviderFailure, advance: (ms) => { now += ms } }
 }
 
 it('sends an allowlisted moderation payload and never falls back on confirmed abuse', async () => {
@@ -95,6 +96,15 @@ it('fails closed for malformed primary flags and uncertain or malformed fallback
     .mockResolvedValueOnce(groqReply('{"verdict":"uncertain"}'))
   await expect(service.moderateChat('Nice catch')).rejects.toMatchObject({ code: 'unclassified', provider: 'groq' })
   expect(fetch).toHaveBeenCalledTimes(4)
+})
+
+it('fails closed on a conflicting verdict from the fallback classifier', async () => {
+  const { service, fetch } = setup({ overrides: { ...groqSettings, AI_MODERATION_FALLBACK: 'groq' } })
+  fetch.mockResolvedValueOnce(Response.json({}, { status: 429 }))
+    .mockResolvedValueOnce(groqReply('{"verdict":"abuse","verdict":"allow"}'))
+  await expect(service.moderateChat('Synthetic message')).rejects.toMatchObject({
+    code: 'invalid_response', provider: 'groq',
+  })
 })
 
 it('applies Gemini safety settings and fails closed on provider safety blocks', async () => {
@@ -183,7 +193,7 @@ it('opens a temporary circuit after bounded retries for timeouts and network fai
   })).mockRejectedValueOnce(new Error('network down')).mockResolvedValueOnce(Response.json({}, { status: 503 }))
     .mockResolvedValueOnce(classification())
   await expect(service.moderateChat('First ball')).rejects.toMatchObject({ code: 'network' })
-  expect(wait).toHaveBeenCalledExactlyOnceWith(250)
+  expect(wait).toHaveBeenCalledExactlyOnceWith(250, expect.any(AbortSignal))
   await expect(service.moderateChat('Second ball')).rejects.toMatchObject({ code: 'cooldown' })
   advance(500)
   await expect(service.moderateChat('Third ball')).rejects.toMatchObject({ code: 'upstream' })
@@ -195,7 +205,7 @@ it('opens a temporary circuit after bounded retries for timeouts and network fai
 })
 
 it.each([401, 404])('stops dispatching after a configuration rejection (%s) even without an optional provider', async (status) => {
-  const { service, fetch, onConfigurationError } = setup({ overrides: { AI_MODERATION_FALLBACK: 'groq' } })
+  const { service, fetch, onConfigurationError, onProviderFailure } = setup({ overrides: { AI_MODERATION_FALLBACK: 'groq' } })
   fetch.mockResolvedValueOnce(Response.json({ error: { message: 'provider diagnostic' } }, { status }))
   for (let i = 0; i < 2; i += 1) {
     await expect(service.moderateChat('Good catch')).rejects.toMatchObject({
@@ -204,4 +214,51 @@ it.each([401, 404])('stops dispatching after a configuration rejection (%s) even
   }
   expect(fetch).toHaveBeenCalledTimes(1)
   expect(onConfigurationError).toHaveBeenCalledExactlyOnceWith({ provider: 'openai', code: 'configuration' })
+  expect(onProviderFailure).toHaveBeenCalledExactlyOnceWith({
+    provider: 'openai', purpose: 'moderation', code: 'configuration', status,
+  })
+})
+
+it('retries an eligible 503 once and falls back after upstream quota exhaustion', async () => {
+  const { service, fetch, wait, onConfigurationError } = setup({
+    overrides: { ...groqSettings, AI_MODERATION_FALLBACK: 'groq' },
+  })
+  fetch.mockResolvedValueOnce(Response.json({}, { status: 503 }))
+    .mockResolvedValueOnce(Response.json({ error: { code: 'insufficient_quota' } }, { status: 429 }))
+    .mockResolvedValueOnce(groqReply('{"verdict":"allow"}'))
+    .mockResolvedValueOnce(groqReply('{"verdict":"abuse"}'))
+  await expect(service.moderateChat('Great fielding')).resolves.toBe(true)
+  await expect(service.moderateChat('Synthetic abuse fixture')).resolves.toBe(false)
+  expect(wait).toHaveBeenCalledExactlyOnceWith(250, expect.any(AbortSignal))
+  expect(onConfigurationError).toHaveBeenCalledExactlyOnceWith({ provider: 'openai', code: 'configuration' })
+  expect(fetch.mock.calls.map(([url]) => new URL(url).hostname)).toEqual([
+    'api.openai.com', 'api.openai.com', 'api.groq.com', 'api.groq.com',
+  ])
+})
+
+it('cancels slow moderation at the shared deadline, releases capacity and skips fallback', async () => {
+  const deadline = new AbortController()
+  const timeout = AbortSignal.timeout.bind(AbortSignal)
+  const mockTimeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) =>
+    ms === 12_000 ? deadline.signal : timeout(ms))
+  const { service, fetch, onProviderFailure } = setup({
+    overrides: { ...groqSettings, AI_MODERATION_FALLBACK: 'groq', OPENAI_MODERATION_CONCURRENCY: '1' },
+  })
+  try {
+    fetch.mockImplementationOnce(() => new Promise(() => {})).mockResolvedValueOnce(classification())
+    const pending = service.moderateChat('Good delivery')
+    const requestSignal = fetch.mock.calls[0][1].signal
+    deadline.abort()
+    await expect(pending).rejects.toMatchObject({ code: 'deadline' })
+    expect(requestSignal.aborted).toBe(true)
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(onProviderFailure).toHaveBeenCalledExactlyOnceWith({
+      provider: 'openai', purpose: 'moderation', code: 'deadline', status: undefined,
+    })
+    mockTimeout.mockRestore()
+    await expect(service.moderateChat('Good catch')).resolves.toBe(true)
+    expect(fetch).toHaveBeenCalledTimes(2)
+  } finally {
+    mockTimeout.mockRestore()
+  }
 })

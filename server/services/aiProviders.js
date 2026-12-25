@@ -1,6 +1,8 @@
+import { addAbortListener } from 'node:events'
 import { AiError, nextPacificDay } from './aiBudget.js'
 
 const verdicts = ['allow', 'abuse', 'hate', 'threat', 'unsafe', 'uncertain']
+const singleStringProperty = /^\s*\{\s*"(?:[^"\\]|\\.)*"\s*:\s*"(?:[^"\\]|\\.)*"\s*\}\s*$/
 const verdictSchema = {
   type: 'object',
   properties: { verdict: { type: 'string', enum: verdicts } },
@@ -59,13 +61,13 @@ function responseError(provider, response, data, time) {
   const status = response.status
   const details = Array.isArray(data?.error?.details) ? data.error.details : []
   const codes = [data?.error?.code, ...details.map((detail) => detail?.reason)]
-  if (codes.includes('json_validate_failed')) return new AiError('invalid_response', provider)
+  if (codes.includes('json_validate_failed')) return new AiError('invalid_response', provider, { status })
   if ([400, 401, 403, 404, 422].includes(status) ||
       codes.some((code) => ['API_KEY_INVALID', 'model_not_found', 'model_decommissioned'].includes(code))) {
-    return new AiError('configuration', provider)
+    return new AiError('configuration', provider, { status })
   }
   if (status === 429) {
-    if (codes.includes('insufficient_quota')) return new AiError('configuration', provider)
+    if (codes.includes('insufficient_quota')) return new AiError('configuration', provider, { status })
     let reset = retryAfter(response.headers, time)
     if (provider === 'groq') {
       for (const type of ['requests', 'tokens']) {
@@ -82,12 +84,12 @@ function responseError(provider, response, data, time) {
         )) reset = Math.max(reset, nextPacificDay(time))
       }
     }
-    return new AiError('rate_limit', provider, { retryAt: reset > time ? reset : time + 60_000, retryable: true })
+    return new AiError('rate_limit', provider, { status, retryAt: reset > time ? reset : time + 60_000, retryable: true })
   }
   if ([500, 502, 503, 504].includes(status)) {
-    return new AiError('upstream', provider, { retryAt: retryAfter(response.headers, time), retryable: true })
+    return new AiError('upstream', provider, { status, retryAt: retryAfter(response.headers, time), retryable: true })
   }
-  return new AiError('upstream', provider)
+  return new AiError('upstream', provider, { status })
 }
 
 function requestOptions(provider, model, text, instructions, classify) {
@@ -154,6 +156,8 @@ function normalize(provider, data, classify) {
     const text = extractText(provider, data)
     if (typeof text === 'string' && text.trim() && text.length <= (classify ? 128 : 4096)) {
       if (!classify) return text.trim()
+      // JSON.parse silently keeps the last value when a classifier repeats a key.
+      if (!singleStringProperty.test(text)) throw new AiError('invalid_response', provider)
       let decision
       try { decision = JSON.parse(text) } catch { /* Invalid classifications fail closed. */ }
       if (decision && Object.keys(decision).length === 1 && verdicts.includes(decision.verdict)) {
@@ -165,11 +169,17 @@ function normalize(provider, data, classify) {
   throw new AiError('invalid_response', provider)
 }
 
-export async function callProvider(provider, config, { text, instructions, classify, fetch, timeoutMs, now }) {
+export async function callProvider(provider, config, { text, instructions, classify, fetch, timeoutMs, now, deadline }) {
   const [url, body] = requestOptions(provider, config.model, text, instructions, classify)
-  const signal = AbortSignal.timeout(timeoutMs)
+  const timeout = AbortSignal.timeout(timeoutMs)
+  const signal = deadline ? AbortSignal.any([deadline, timeout]) : timeout
   const auth = provider === 'gemini' ? { 'x-goog-api-key': config.key } : { Authorization: `Bearer ${config.key}` }
-  try {
+  const onAbort = () => deadline?.aborted
+    ? new AiError('deadline', provider)
+    : new AiError('timeout', provider, { retryable: true })
+  if (signal.aborted) throw onAbort()
+
+  async function send() {
     const response = await fetch(url, {
       method: 'POST',
       headers: { ...auth, 'Content-Type': 'application/json' },
@@ -179,11 +189,23 @@ export async function callProvider(provider, config, { text, instructions, class
     })
     if (!response.ok) {
       const data = await readJson(response, provider).catch(() => undefined)
+      if (signal.aborted) throw onAbort()
       throw responseError(provider, response, data, now())
     }
     return normalize(provider, await readJson(response, provider), classify)
+  }
+
+  let listener
+  const aborted = new Promise((_, reject) => {
+    listener = addAbortListener(signal, () => reject(onAbort()))
+  })
+  try {
+    return await Promise.race([send(), aborted])
   } catch (error) {
     if (error instanceof AiError) throw error
-    throw new AiError(signal.aborted ? 'timeout' : 'network', provider, { retryable: true })
+    if (signal.aborted) throw onAbort()
+    throw new AiError('network', provider, { retryable: true })
+  } finally {
+    listener[Symbol.dispose]()
   }
 }
