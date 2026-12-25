@@ -4,6 +4,7 @@ import { Ball } from '../models/Ball.js'
 import { BallArchive } from '../models/BallArchive.js'
 import { Match } from '../models/Match.js'
 import { readArchivedAndLiveBallsAfter, readBallsBefore } from './ballArchive.service.js'
+import { runMatchTransaction, serializeMatchWrite } from './matchWrite.js'
 import { applyDelivery } from '../engines/cricket.engine.js'
 import {
   calculateRunRate,
@@ -22,9 +23,6 @@ import {
   voidPendingPredictionsForCycle,
   voidPendingPredictionsForOver,
 } from './prediction.service.js'
-
-const MAX_TRANSACTION_ATTEMPTS = 8
-const MAX_COMMIT_ATTEMPTS = 5
 
 const MATCH_STATE_FIELDS = [
   'status',
@@ -54,30 +52,12 @@ class RetryableMatchWriteError extends Error {
   }
 }
 
-function hasErrorLabel(error, label) {
-  return typeof error?.hasErrorLabel === 'function' && error.hasErrorLabel(label)
-}
-
 function isDuplicateSequence(error) {
   return (
     error?.code === 11000 &&
     ((error.keyPattern?.matchId === 1 && error.keyPattern?.seq === 1) ||
       String(error.message).includes('matchId_1_seq_1'))
   )
-}
-
-function isRetryableTransactionError(error) {
-  return (
-    error?.retryable === true ||
-    error?.code === 112 ||
-    error?.code === 251 ||
-    isDuplicateSequence(error) ||
-    hasErrorLabel(error, 'TransientTransactionError')
-  )
-}
-
-function pause(milliseconds) {
-  return new Promise((resolve) => setTimeout(resolve, milliseconds))
 }
 
 export async function assertTransactionSupport() {
@@ -87,88 +67,6 @@ export async function assertTransactionSupport() {
   if (!hello.setName && hello.msg !== 'isdbgrid') {
     throw new Error('Transactional match services require a MongoDB replica set or mongos.')
   }
-}
-
-async function commitWithRetry(session) {
-  for (let attempt = 1; attempt <= MAX_COMMIT_ATTEMPTS; attempt += 1) {
-    try {
-      await session.commitTransaction()
-      return
-    } catch (error) {
-      if (!hasErrorLabel(error, 'UnknownTransactionCommitResult') || attempt === MAX_COMMIT_ATTEMPTS) {
-        throw error
-      }
-      await pause(attempt * 10)
-    }
-  }
-}
-
-async function runTransaction(work, { resolveUnknownCommit } = {}) {
-  let finalError
-  let unknownCommit
-
-  for (let attempt = 1; attempt <= MAX_TRANSACTION_ATTEMPTS; attempt += 1) {
-    const session = await mongoose.startSession()
-    let result
-    try {
-      session.startTransaction()
-      result = await work(session)
-      await commitWithRetry(session)
-      return result
-    } catch (error) {
-      finalError = error
-      if (hasErrorLabel(error, 'UnknownTransactionCommitResult')) {
-        unknownCommit = { error, result, abortError: null }
-        if (session.inTransaction()) {
-          try {
-            await session.abortTransaction()
-          } catch (abortError) {
-            unknownCommit.abortError = abortError
-          }
-        }
-        break
-      }
-      if (session.inTransaction()) {
-        try {
-          await session.abortTransaction()
-        } catch (abortError) {
-          throw new AggregateError(
-            [error, abortError],
-            'The transaction failed and its abort could not be confirmed.',
-          )
-        }
-      }
-
-      if (!isRetryableTransactionError(error) || attempt === MAX_TRANSACTION_ATTEMPTS) {
-        throw error
-      }
-      await pause(Math.min(attempt * 15, 100))
-    } finally {
-      await session.endSession()
-    }
-  }
-
-  if (unknownCommit) {
-    if (resolveUnknownCommit && unknownCommit.result) {
-      try {
-        if (await resolveUnknownCommit(unknownCommit.result)) return unknownCommit.result
-      } catch (resolutionError) {
-        throw new AggregateError(
-          [unknownCommit.error, unknownCommit.abortError, resolutionError].filter(Boolean),
-          'The transaction commit result is unknown and could not be resolved.',
-        )
-      }
-    }
-    if (unknownCommit.abortError) {
-      throw new AggregateError(
-        [unknownCommit.error, unknownCommit.abortError],
-        'The transaction commit result is unknown and its abort could not be confirmed.',
-      )
-    }
-    throw unknownCommit.error
-  }
-
-  throw finalError
 }
 
 function normalizeMatchId(matchId) {
@@ -335,8 +233,12 @@ export async function listBallsBefore(matchId, before, limit = 60) {
 
 export async function processDelivery(matchId, deliveryOutcome) {
   const normalizedMatchId = normalizeMatchId(matchId)
+  return serializeMatchWrite(normalizedMatchId, () => persistDelivery(normalizedMatchId, deliveryOutcome))
+}
 
-  const result = await runTransaction(async (session) => {
+async function persistDelivery(normalizedMatchId, deliveryOutcome) {
+  let ballId
+  const result = await runMatchTransaction(async (session) => {
     const match = await Match.findOne({ matchId: normalizedMatchId }).session(session).lean()
     if (!match) throw new Error(`Match "${normalizedMatchId}" was not found.`)
     if (match.status === 'completed') {
@@ -365,7 +267,8 @@ export async function processDelivery(matchId, deliveryOutcome) {
       throw new Error('The engine generated a sequence other than last committed seq plus one.')
     }
 
-    await new Ball(event).save({ session })
+    const ball = await new Ball(event).save({ session })
+    ballId = ball._id
     let settledPredictionCount = 0
     let voidedPredictionCount = 0
     if (transition.overCompleted || transition.inningsCompleted) {
@@ -430,32 +333,10 @@ export async function processDelivery(matchId, deliveryOutcome) {
       voidedPredictionCount,
     }
   }, {
+    shouldRetry: isDuplicateSequence,
     resolveUnknownCommit: async ({ event }) => {
-      const [committedBall, currentMatch] = await Promise.all([
-        Ball.findOne({ matchId: normalizedMatchId, seq: event.seq }).lean(),
-        Match.findOne({ matchId: normalizedMatchId }).select({ lastSeq: 1 }).lean(),
-      ])
-      return Boolean(
-        committedBall &&
-          currentMatch?.lastSeq >= event.seq &&
-          committedBall.cycle === event.cycle &&
-          committedBall.innings === event.innings &&
-          committedBall.over === event.over &&
-          committedBall.deliveryInOver === event.deliveryInOver &&
-          committedBall.batRuns === event.batRuns &&
-          committedBall.extras === event.extras &&
-          committedBall.extraType === event.extraType &&
-          committedBall.totalRuns === event.totalRuns &&
-          committedBall.isWicket === event.isWicket &&
-          committedBall.dismissalType === event.dismissalType &&
-          committedBall.isLegal === event.isLegal &&
-          committedBall.commentary === event.commentary &&
-          committedBall.batter.id === event.batter.id &&
-          committedBall.bowler.id === event.bowler.id &&
-          committedBall.scoreAfter.runs === event.scoreAfter.runs &&
-          committedBall.scoreAfter.wickets === event.scoreAfter.wickets &&
-          committedBall.scoreAfter.legalBalls === event.scoreAfter.legalBalls,
-      )
+      const persisted = await Ball.exists({ _id: ballId, matchId: normalizedMatchId, seq: event.seq })
+      return Boolean(persisted)
     },
   })
 
@@ -495,9 +376,12 @@ export async function processDelivery(matchId, deliveryOutcome) {
 
 export async function advanceDemoCycle(matchId = 'demo') {
   const normalizedMatchId = normalizeMatchId(matchId)
-  let cycleAdvanced = false
+  return serializeMatchWrite(normalizedMatchId, () => persistNextCycle(normalizedMatchId))
+}
 
-  const nextState = await runTransaction(async (session) => {
+async function persistNextCycle(normalizedMatchId) {
+  let cycleAdvanced = false
+  const nextState = await runMatchTransaction(async (session) => {
     cycleAdvanced = false
     const match = await Match.findOne({ matchId: normalizedMatchId }).session(session).lean()
     if (!match) throw new Error(`Match "${normalizedMatchId}" was not found.`)

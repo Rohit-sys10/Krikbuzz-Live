@@ -1,6 +1,7 @@
 import http from 'node:http'
+import mongoose from 'mongoose'
 import { WebSocket } from 'ws'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Match } from '../../models/Match.js'
 import { Prediction } from '../../models/Prediction.js'
 import { User } from '../../models/User.js'
@@ -121,6 +122,40 @@ describe('WebSocket match transport', () => {
     expect(result.event.seq).toBe(firstEvent.seq)
 
     await Promise.all([closeSocket(first), closeSocket(second)])
+  })
+
+  it('publishes only one ball when a committed delivery loses its commit acknowledgement', async () => {
+    const socket = await connect('/ws?matchId=demo&since=0')
+    await socket.syncPromise
+    const sequences = []
+    socket.on('message', (data) => {
+      const event = JSON.parse(data.toString())
+      if (event.type === 'ball') sequences.push(event.seq)
+    })
+    const { prototype } = mongoose.mongo.ClientSession
+    const commit = prototype.commitTransaction
+    const unknown = new mongoose.mongo.MongoError('simulated lost commit acknowledgement')
+    unknown.addErrorLabel('UnknownTransactionCommitResult')
+    let calls = 0
+    const commitSpy = vi.spyOn(prototype, 'commitTransaction').mockImplementation(async function () {
+      calls += 1
+      if (calls === 1) await commit.call(this)
+      throw unknown
+    })
+    try {
+      const first = nextMessage(socket, (event) => event.type === 'ball')
+      expect((await processDelivery('demo', { batRuns: 1 })).event.seq).toBe(1)
+      expect((await first).seq).toBe(1)
+      expect(calls).toBe(5)
+      commitSpy.mockRestore()
+      const second = nextMessage(socket, (event) => event.type === 'ball')
+      await processDelivery('demo', { batRuns: 1 })
+      expect((await second).seq).toBe(2)
+      expect(sequences).toEqual([1, 2])
+    } finally {
+      commitSpy.mockRestore()
+      await closeSocket(socket)
+    }
   })
 
   it('broadcasts prediction-window changes and settled leaderboard markers to all match clients', async () => {

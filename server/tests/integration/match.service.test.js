@@ -3,6 +3,9 @@ import mongoose from 'mongoose'
 import { Ball } from '../../models/Ball.js'
 import { BallArchive } from '../../models/BallArchive.js'
 import { Match } from '../../models/Match.js'
+import { Prediction } from '../../models/Prediction.js'
+import { User } from '../../models/User.js'
+import { submitPrediction } from '../../services/prediction.service.js'
 import {
   archiveEligibleBatch,
   decodeBallArchive,
@@ -96,6 +99,21 @@ describe('transactional match service', () => {
     expect((await getMatchById('demo')).lastSeq).toBe(1)
   })
 
+  it('bounds repeated write conflicts, closes every session and releases the match queue', async () => {
+    await initializeDemoMatch()
+    const sessions = vi.spyOn(mongoose, 'startSession')
+    const conflict = Object.assign(new Error('persistent write conflict'), { code: 112 })
+    const failingUpdate = vi.spyOn(Match, 'updateOne').mockRejectedValue(conflict)
+    await expect(processDelivery('demo', { batRuns: 1 })).rejects.toBe(conflict)
+    expect(failingUpdate).toHaveBeenCalledTimes(8)
+    for (const attempt of sessions.mock.results) {
+      expect((await attempt.value).hasEnded).toBe(true)
+    }
+    expect(await Ball.countDocuments()).toBe(0)
+    failingUpdate.mockRestore()
+    expect((await processDelivery('demo', { batRuns: 1 })).event.seq).toBe(1)
+  })
+
   it('assigns unique increasing sequences for concurrent delivery requests', async () => {
     await initializeDemoMatch({ maxOvers: 20 })
     const results = await Promise.all(
@@ -106,6 +124,37 @@ describe('transactional match service', () => {
     expect(sequences).toEqual([1, 2, 3, 4, 5])
     expect(await Ball.countDocuments({ matchId: 'demo' })).toBe(5)
     expect((await getMatchById('demo')).lastSeq).toBe(5)
+  })
+
+  it('queues a delivery before opening its session while a prediction holds the match write', async () => {
+    await initializeDemoMatch()
+    const user = await User.create({ name: 'Fan', email: 'fan@isolated.test', passwordHash: 'test-hash' })
+    const startSession = vi.spyOn(mongoose, 'startSession')
+    const create = Prediction.create.bind(Prediction)
+    let release
+    let locked
+    const hold = new Promise((resolve) => { release = resolve })
+    const matchLocked = new Promise((resolve) => { locked = resolve })
+    vi.spyOn(Prediction, 'create').mockImplementationOnce(async (...args) => {
+      locked()
+      await hold
+      return create(...args)
+    })
+    const prediction = submitPrediction({
+      matchId: 'demo', userId: user._id, innings: 1, over: 1, bucket: '0-5',
+    })
+    await matchLocked
+    const delivery = processDelivery('demo', { batRuns: 1 })
+    try {
+      await new Promise((resolve) => setImmediate(resolve))
+      expect(startSession).toHaveBeenCalledTimes(1)
+    } finally {
+      release()
+      await Promise.all([prediction, delivery])
+    }
+    expect(startSession).toHaveBeenCalledTimes(2)
+    expect((await delivery).event.seq).toBe(1)
+    expect(await Prediction.countDocuments()).toBe(1)
   })
 
   it('retrieves every replay ball in ascending sequence order without truncation', async () => {
@@ -204,15 +253,32 @@ describe('transactional match service', () => {
       averageCompressedBytesPerEvent: expect.any(Number),
     })
 
-    const [archived, replay] = await Promise.all([
-      archiveEligibleBatch(),
-      listBallsAfter('demo', 0),
-    ])
-    expect(archived).toBe(6)
-    expect(replay.map((ball) => ball.seq)).toEqual([1, 2, 3, 4, 5, 6, 7])
-    expect(await Ball.countDocuments({ matchId: 'demo' })).toBe(1)
+    const deleteMany = Ball.deleteMany.bind(Ball)
+    let releaseArchive
+    let deleted
+    const holdArchive = new Promise((resolve) => { releaseArchive = resolve })
+    const archiveHasWritten = new Promise((resolve) => { deleted = resolve })
+    vi.spyOn(Ball, 'deleteMany').mockImplementationOnce(async (...args) => {
+      const result = await deleteMany(...args)
+      deleted()
+      await holdArchive
+      return result
+    })
+    const archival = archiveEligibleBatch()
+    try {
+      await Promise.race([archiveHasWritten, archival])
+      const next = await processDelivery('demo', { batRuns: 0 })
+      expect(next.event.seq).toBe(8)
+      const replay = await listBallsAfter('demo', 0)
+      expect(replay.map((ball) => ball.seq)).toEqual([1, 2, 3, 4, 5, 6, 7, 8])
+    } finally {
+      releaseArchive()
+      await archival
+    }
+    expect(await archival).toBe(6)
+    expect(await Ball.countDocuments({ matchId: 'demo' })).toBe(2)
     expect(await BallArchive.countDocuments({ matchId: 'demo' })).toBe(1)
-    expect((await listBallsAfter('demo', 2)).map((ball) => ball.seq)).toEqual([3, 4, 5, 6, 7])
+    expect((await listBallsAfter('demo', 2)).map((ball) => ball.seq)).toEqual([3, 4, 5, 6, 7, 8])
 
     const archive = await BallArchive.findOne({ matchId: 'demo' }).lean()
     expect(decodeBallArchive(archive).map((ball) => ball.seq)).toEqual([1, 2, 3, 5, 6, 7])
@@ -222,8 +288,6 @@ describe('transactional match service', () => {
     expect(older.balls.map((ball) => ball.seq)).toEqual([5, 6, 7])
     expect(older.hasMore).toBe(true)
 
-    const next = await processDelivery('demo', { batRuns: 0 })
-    expect(next.event.seq).toBe(8)
     expect((await getMatchById('demo')).lastSeq).toBe(8)
     expect(await archiveEligibleBatch()).toBe(0)
   })

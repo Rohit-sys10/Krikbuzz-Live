@@ -1,10 +1,10 @@
-import mongoose from 'mongoose'
 import { Ball } from '../models/Ball.js'
 import { Match } from '../models/Match.js'
 import { PREDICTION_BUCKETS, Prediction } from '../models/Prediction.js'
 import { User } from '../models/User.js'
 import { HttpError } from '../utils/HttpError.js'
 import { matchIdSchema } from '../validators/match.validator.js'
+import { runMatchTransaction, serializeMatchWrite } from './matchWrite.js'
 import { readArchivedAndLiveBallsAfter } from './ballArchive.service.js'
 
 const LEADERBOARD_STATUSES = ['settled', 'scored']
@@ -236,11 +236,18 @@ function assertPredictionWindow(match, innings, over) {
 
 export async function submitPrediction({ matchId, userId, innings, over, bucket }) {
   const normalizedMatchId = matchIdSchema.parse(matchId)
-  const session = await mongoose.startSession()
-  let predictionId
+  const predictionId = await serializeMatchWrite(normalizedMatchId, () =>
+    persistPrediction({ normalizedMatchId, userId, innings, over, bucket }))
+  const prediction = await Prediction.findById(predictionId).lean()
+  if (!prediction) {
+    throw new Error('Committed prediction could not be loaded.')
+  }
+  return { matchId: normalizedMatchId, prediction }
+}
 
+async function persistPrediction({ normalizedMatchId, userId, innings, over, bucket }) {
   try {
-    await session.withTransaction(async () => {
+    return await runMatchTransaction(async (session) => {
       const match = await Match.findOne({ matchId: normalizedMatchId }).session(session).lean()
       if (!match) {
         throw new HttpError(404, 'MATCH_NOT_FOUND', 'The requested match was not found.')
@@ -275,7 +282,9 @@ export async function submitPrediction({ matchId, userId, innings, over, bucket 
         }],
         { session },
       )
-      predictionId = prediction._id
+      return prediction._id
+    }, {
+      resolveUnknownCommit: async (id) => Boolean(await Prediction.exists({ _id: id })),
     })
   } catch (error) {
     if (error?.code === 11000) {
@@ -286,15 +295,7 @@ export async function submitPrediction({ matchId, userId, innings, over, bucket 
       )
     }
     throw error
-  } finally {
-    await session.endSession()
   }
-
-  const prediction = await Prediction.findById(predictionId).lean()
-  if (!prediction) {
-    throw new Error('Committed prediction could not be loaded.')
-  }
-  return { matchId: normalizedMatchId, prediction }
 }
 
 export async function listUserPredictions({ matchId, userId }) {
