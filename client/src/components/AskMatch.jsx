@@ -1,168 +1,283 @@
-import { useEffect, useRef, useState } from 'react'
-import { Send } from 'lucide-react'
-import { askMatch } from '../services/matchApi.js'
-import { useMatchStore } from '../stores/matchStore.js'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { LoaderCircle, Maximize2, Send, Sparkles, Trash2, X } from 'lucide-react'
+import { useStore } from 'zustand'
 import { useAuthStore } from '../stores/authStore.js'
-import { askRetryDeadline, describeAskAnswer } from '../utils/askMatch.js'
-import { getApiErrorMessage } from '../utils/format.js'
+import { useMatchStore } from '../stores/matchStore.js'
+import { ASK_QUESTION_LIMIT, createAskConversation } from '../stores/askConversation.js'
+import { askSuggestions } from '../utils/askMatch.js'
+import { cn } from '../utils/format.js'
 
-const SUGGESTIONS = [
-  ['Current score', 'What is the current score?'],
-  ['Top scorer', 'Who is the top scorer?'],
-  ['Last over', 'How many runs were scored in the last completed over?'],
-  ['Chase', 'How many runs are needed to win the chase?'],
-]
+const toolButton = 'inline-flex min-h-9 items-center gap-1.5 rounded-lg px-2 text-xs font-semibold text-muted hover:bg-surface-2 hover:text-foreground disabled:opacity-50'
 
-export function AskMatch() {
+export function AskMatch({ visible = true }) {
   const matchId = useMatchStore((state) => state.activeMatchId)
   const cycle = useMatchStore((state) => state.currentMatch?.cycle)
   const token = useAuthStore((state) => state.token)
-  return <AskSession key={token ?? ''} token={token} matchId={matchId} cycle={cycle} />
+  const userId = useAuthStore((state) => state.user?.id)
+  return <AskSession key={`${userId ?? ''}:${token ?? ''}`} {...{ token, userId, matchId, cycle, visible }} />
 }
 
-function AskSession({ token, matchId, cycle }) {
-  const [retryAt, setRetryAt] = useState(0)
-  return (
-    <AskComposer key={`${matchId}:${cycle}`} matchId={matchId} cycle={cycle}
-      token={token} retryAt={retryAt} setRetryAt={setRetryAt} />
-  )
+function AskSession(props) {
+  // The API rate limit belongs to the account, even when its match or cycle changes.
+  const [cooldown] = useState(() => ({ until: 0 }))
+  return <AskConversation key={`${props.matchId}:${props.cycle}`} {...props} cooldown={cooldown} />
 }
 
-function AskComposer({ matchId, cycle, token, retryAt, setRetryAt }) {
-  const [question, setQuestion] = useState('')
-  const [answer, setAnswer] = useState(null)
-  const [exchanges, setExchanges] = useState([])
-  const conversationId = useRef(null)
-  const [error, setError] = useState('')
-  const [pending, setPending] = useState(false)
-  const [now, setNow] = useState(Date.now)
-  const request = useRef(null)
-  const input = useRef(null)
-  const retrySeconds = Math.max(0, Math.ceil((retryAt - now) / 1000))
-  useEffect(() => () => request.current?.abort(), [])
-  useEffect(() => {
-    if (retryAt <= Date.now()) return
-    const timer = setInterval(() => {
-      const currentTime = Date.now()
-      setNow(currentTime)
-      if (currentTime >= retryAt) clearInterval(timer)
-    }, 1000)
-    return () => clearInterval(timer)
-  }, [retryAt])
+function AskConversation({ matchId, cycle, token, userId, cooldown, visible }) {
+  const [draft, setDraft] = useState('')
+  const [expanded, setExpanded] = useState(false)
+  const dialog = useRef(null)
+  const headingId = useId()
+  const [store] = useState(() => createAskConversation({
+    matchId, cycle, cooldown,
+    isCurrent: () => {
+      const session = useAuthStore.getState()
+      const match = useMatchStore.getState()
+      return Boolean(token) && session.token === token && session.user?.id === userId &&
+        match.activeMatchId === matchId && match.currentMatch?.matchId === matchId &&
+        match.currentMatch?.cycle === cycle
+    },
+  }))
+  const conversation = useStore(store)
+  const offline = useMatchStore((state) => state.syncStatus === 'offline')
+  const hasBalls = useMatchStore((state) => Boolean(state.currentMatch?.legalBalls || state.currentMatch?.deliveryAttempts))
+  const hasOver = useMatchStore((state) => state.currentMatch?.legalBalls >= 6)
+  const completed = useMatchStore((state) => state.currentMatch?.status === 'completed')
+  const chase = useMatchStore((state) => state.currentMatch?.target > 0)
+  const ready = Boolean(token) && cycle != null
+  const retrySeconds = useRetryCountdown(conversation.retryAt)
 
-  async function submit(event) {
+  useEffect(() => () => store.getState().cancel(), [store])
+  useLayoutEffect(() => {
+    if (expanded && !dialog.current.open) dialog.current.showModal()
+  }, [expanded])
+
+  function clear() {
+    conversation.clear()
+    setDraft('')
+  }
+
+  function submit(event) {
     event.preventDefault()
-    if (!token || cycle == null || !question.trim() || request.current || Date.now() < retryAt) return
-    const controller = new AbortController()
-    request.current = controller
-    const isCurrent = () => {
-      const match = useMatchStore.getState().currentMatch
-      return !controller.signal.aborted && match?.matchId === matchId && match.cycle === cycle &&
-        useAuthStore.getState().token === token
-    }
-    setPending(true)
-    setError('')
-    setAnswer(null)
-    try {
-      const submitted = question.trim()
-      const response = await askMatch(matchId, submitted, {
-        signal: controller.signal, conversationId: conversationId.current, withMetadata: true,
-      })
-      if (!isCurrent()) return
-      const next = describeAskAnswer(response.answer, cycle, response.status)
-      if (response.status === 'reset') {
-        conversationId.current = null
-        setExchanges([])
-      } else {
-        if (response.conversationId) conversationId.current = response.conversationId
-        setExchanges((previous) => [...previous, { question: submitted, ...next }].slice(-5))
-        setQuestion('')
-      }
-      setAnswer(next)
-    } catch (failure) {
-      if (!isCurrent()) return
-      const { status, headers, data } = failure.response ?? {}
-      if (status === 429) {
-        const time = Date.now()
-        setNow(time)
-        setRetryAt(askRetryDeadline(headers, time))
-        setError('Too many questions.')
-      } else if (status === 401 || status === 403) {
-        setError(status === 401 ? 'Sign in again to ask a question.' : 'Your account cannot ask questions.')
-      } else if (status === 422 && data?.error?.code === 'ASK_QUESTION_REJECTED') {
-        setAnswer({ label: 'Question declined', text: 'The question did not pass moderation.' })
-      } else if (status === 503) {
-        setError('Ask the Match is temporarily unavailable. Try again shortly.')
-      } else {
-        setError(getApiErrorMessage(failure))
-      }
-    } finally {
-      request.current = null
-      if (isCurrent()) setPending(false)
-    }
+    if (!ready || offline || retrySeconds || store.getState().pending || !draft.trim()) return
+    const sending = conversation.send(draft)
+    if (store.getState().pending) setDraft('')
+    void sending
+  }
+
+  const common = {
+    ...conversation, ready, offline, draft, setDraft, retrySeconds, submit,
+    suggestionOptions: { hasBalls, hasOver, chase, completed, followUp: conversation.turns.length > 0 },
   }
 
   return (
-    <div>
-      <div className="mb-3 flex flex-wrap gap-2" aria-label="Suggested questions">
-        {SUGGESTIONS.map(([label, suggestion]) => (
-          <button key={label} type="button" className="btn btn-secondary px-2 py-1 text-xs"
-            disabled={!token || pending}
-            onClick={() => { setQuestion(suggestion); input.current?.focus() }}>
+    <div className="min-w-0">
+      <div className="mb-2 flex flex-wrap justify-between gap-1">
+        <button type="button" className={toolButton} aria-haspopup="dialog" onClick={() => setExpanded(true)}>
+          <Maximize2 size={14} aria-hidden="true" /> Expand conversation
+        </button>
+        <ClearButton disabled={!conversation.turns.length && !draft} onClick={clear} />
+      </div>
+      <ConversationView {...common} visible={visible && !expanded} />
+      <dialog
+        ref={dialog}
+        aria-labelledby={headingId}
+        onClose={() => setExpanded(false)}
+        className="fixed inset-0 m-auto max-h-[calc(100dvh-1.5rem)] w-[calc(100%-1.5rem)] max-w-2xl overflow-hidden rounded-2xl border border-line bg-surface p-0 text-foreground shadow-2xl backdrop:bg-black/70"
+      >
+        {expanded && (
+          <div className="flex max-h-[calc(100dvh-1.5rem)] min-w-0 flex-col overflow-y-auto p-3 sm:p-5">
+            <header className="mb-3 flex flex-wrap items-center justify-between gap-1">
+              <h2 id={headingId} className="flex items-center gap-2 font-display text-lg font-bold">
+                <Sparkles size={18} className="text-primary" aria-hidden="true" /> Ask the Match
+              </h2>
+              <div className="flex items-center gap-1">
+                <ClearButton disabled={!conversation.turns.length && !draft} onClick={clear} />
+                <button type="button" className={toolButton} aria-label="Close conversation" onClick={() => dialog.current.close()}>
+                  <X size={18} aria-hidden="true" />
+                </button>
+              </div>
+            </header>
+            <ConversationView {...common} visible expanded />
+          </div>
+        )}
+      </dialog>
+    </div>
+  )
+}
+
+function ClearButton({ disabled, onClick }) {
+  return (
+    <button type="button" className={toolButton} disabled={disabled} onClick={onClick}>
+      <Trash2 size={14} aria-hidden="true" /> Clear conversation
+    </button>
+  )
+}
+
+function useRetryCountdown(retryAt) {
+  const [now, setNow] = useState(Date.now)
+  useEffect(() => {
+    setNow(Date.now())
+    if (retryAt <= Date.now()) return
+    const timer = setInterval(() => {
+      const time = Date.now()
+      setNow(time)
+      if (time >= retryAt) clearInterval(timer)
+    }, 1000)
+    return () => clearInterval(timer)
+  }, [retryAt])
+  return Math.max(0, Math.ceil((retryAt - now) / 1000))
+}
+
+function ConversationView({
+  turns, pending, send, retry, ready, offline, draft, setDraft, retrySeconds, submit,
+  suggestionOptions, visible, expanded = false,
+}) {
+  const list = useRef(null)
+  const input = useRef(null)
+  const followLatest = useRef(true)
+  const [awayFromLatest, setAwayFromLatest] = useState(false)
+  const inputId = useId()
+  const noticeId = useId()
+  const sendingBlocked = !ready || offline || pending || retrySeconds > 0
+  const suggestions = askSuggestions({ ...suggestionOptions, expanded })
+
+  function latest() {
+    if (list.current) list.current.scrollTop = list.current.scrollHeight
+    followLatest.current = true
+    setAwayFromLatest(false)
+  }
+
+  useLayoutEffect(() => {
+    if (!turns.length) {
+      followLatest.current = true
+      setAwayFromLatest(false)
+    }
+    if (visible && followLatest.current && list.current) list.current.scrollTop = list.current.scrollHeight
+  }, [turns, visible])
+
+  return (
+    <div className="min-w-0">
+      <div className="relative">
+        <div
+          ref={list}
+          aria-label="Private Ask the Match conversation"
+          role="log"
+          aria-live={visible ? 'polite' : 'off'}
+          aria-relevant="additions text"
+          tabIndex={0}
+          className={cn(
+            'min-w-0 overflow-y-auto overscroll-contain rounded-xl border border-line bg-surface-2/35 p-3 focus-visible:outline-primary',
+            expanded ? 'h-[min(48dvh,30rem)]' : 'h-52',
+          )}
+          onScroll={() => {
+            const node = list.current
+            const nearBottom = node.scrollHeight - node.scrollTop - node.clientHeight < 40
+            followLatest.current = nearBottom
+            setAwayFromLatest(!nearBottom)
+          }}
+        >
+          {turns.length ? (
+            <ol className="space-y-4">
+              {turns.map((turn, index) => (
+                <AskTurn
+                  key={turn.id}
+                  turn={turn}
+                  canRetry={!sendingBlocked}
+                  onRetry={() => {
+                    if (index === turns.length - 1) void retry(turn.id)
+                    else void send(turn.question)
+                  }}
+                  latest={index === turns.length - 1}
+                />
+              ))}
+            </ol>
+          ) : (
+            <div className="grid h-full place-content-center justify-items-center gap-2 text-center text-sm text-muted">
+              <Sparkles size={20} className="text-primary" aria-hidden="true" />
+              <p>{ready ? 'Ask about the recorded match, then follow up.' : 'Sign in to ask a question about the match.'}</p>
+            </div>
+          )}
+        </div>
+        {awayFromLatest && turns.length > 0 && (
+          <button type="button" className="btn btn-secondary absolute bottom-2 right-3 z-10 shadow-md" onClick={latest}>
+            Latest messages
+          </button>
+        )}
+      </div>
+      <div className="mt-3 flex flex-wrap gap-1.5" role="group" aria-label="Suggested questions">
+        {suggestions.map(([label, question]) => (
+          <button
+            key={label}
+            type="button"
+            className="btn btn-secondary min-h-8 px-2 text-xs disabled:opacity-50"
+            disabled={!ready}
+            onClick={() => {
+              setDraft(question)
+              input.current?.focus()
+            }}
+          >
             {label}
           </button>
         ))}
       </div>
-
-      {exchanges.length > 1 && (
-        <details className="mb-3 text-xs text-muted">
-          <summary className="cursor-pointer">Earlier questions</summary>
-          <ol className="mt-2 max-h-36 space-y-2 overflow-auto">
-            {exchanges.slice(0, answer ? -1 : exchanges.length).map((entry, index) => (
-              <li key={index} className="break-words">
-                <p className="font-semibold text-foreground">{entry.question}</p>
-                <p>{entry.text}</p>
-              </li>
-            ))}
-          </ol>
-        </details>
-      )}
-      <div className="flex min-h-20 flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-line px-4 py-5 text-center text-sm text-muted" role="status">
-        {answer && <span className="text-xs font-semibold">{answer.label}</span>}
-        <span className="max-w-full break-words">{pending ? 'Checking match data…' : answer?.text ?? 'Answers use recorded match data.'}</span>
-      </div>
-      {error && <p className="mt-2 text-sm text-danger" role="alert">{error}</p>}
-      {retrySeconds > 0 && <p id="ask-retry" className="mt-2 text-xs text-muted">Try again in {retrySeconds}s.</p>}
-
       <form className="mt-3" onSubmit={submit}>
-        <label htmlFor="ask-match-question" className="sr-only">Ask a question about the match</label>
-        <div className="flex items-center gap-2">
+        <label htmlFor={inputId} className="sr-only">Ask a question about the match</label>
+        <div className="flex min-w-0 items-center gap-2">
           <input
             ref={input}
-            id="ask-match-question"
-            type="text"
+            id={inputId}
             className="field min-w-0 flex-1"
-            placeholder={token
-              ? exchanges.length ? 'Ask a follow-up' : 'What is the current score?'
-              : 'Sign in to ask a question'}
-            maxLength={160}
-            value={question}
-            onChange={(event) => setQuestion(event.target.value)}
-            disabled={!token}
-            readOnly={pending}
-            aria-describedby={retrySeconds > 0 ? 'ask-retry' : undefined}
+            placeholder={turns.length ? 'Ask a follow-up' : 'What is the current score?'}
+            maxLength={ASK_QUESTION_LIMIT}
+            value={draft}
+            onChange={(event) => setDraft(event.target.value)}
+            disabled={!ready}
+            aria-describedby={retrySeconds > 0 || offline ? noticeId : undefined}
           />
-          <button
-            type="submit"
-            className="btn btn-primary shrink-0 px-4 disabled:cursor-not-allowed disabled:opacity-50"
-            aria-label="Ask the Match"
-            disabled={!token || cycle == null || pending || retrySeconds > 0 || !question.trim()}
-          >
-            <Send size={15} aria-hidden="true" />
-            <span className="hidden sm:inline">Ask</span>
+          <button type="submit" className="btn btn-primary shrink-0 disabled:opacity-50" aria-label="Send question"
+            disabled={sendingBlocked || !draft.trim()}>
+            <Send size={16} aria-hidden="true" />
           </button>
         </div>
+        {(retrySeconds > 0 || offline) && (
+          <p id={noticeId} className="mt-2 text-xs text-muted" role="status">
+            {offline ? 'You are offline. Reconnect to send a question.' : `You can send another question in ${retrySeconds}s.`}
+          </p>
+        )}
       </form>
     </div>
+  )
+}
+
+export function AskTurn({ turn, canRetry, onRetry, latest }) {
+  const pending = turn.status === 'pending'
+  const ai = turn.status === 'verified'
+  return (
+    <li className="flex min-w-0 flex-col gap-2">
+      <p className="max-w-[92%] self-end whitespace-pre-wrap rounded-2xl rounded-br-md border border-primary/20 bg-primary/10 px-3 py-2 text-sm leading-relaxed [overflow-wrap:anywhere]">
+        <span className="sr-only">You: </span>{turn.question}
+      </p>
+      <div className="min-w-0 max-w-[96%] self-start rounded-2xl rounded-bl-md border border-line bg-surface px-3 py-2.5">
+        <p className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-muted">
+          {ai ? <Sparkles size={13} className="shrink-0 text-primary" aria-hidden="true" /> : null}
+          <span>{pending ? 'Ask the Match' : turn.label}</span>
+        </p>
+        {pending ? (
+          <p className="flex items-center gap-2 text-sm text-muted">
+            <LoaderCircle size={15} className="shrink-0 motion-safe:animate-spin" aria-hidden="true" /> Checking match data…
+          </p>
+        ) : (
+          <p className="whitespace-pre-wrap text-sm leading-relaxed [overflow-wrap:anywhere]">{turn.text}</p>
+        )}
+        {!!turn.metadata?.length && <p className="mt-2 text-xs text-muted">{turn.metadata.join(' · ')}</p>}
+        {turn.retryable && (
+          <button type="button" className="mt-2 text-xs font-semibold text-primary underline disabled:text-muted"
+            disabled={!canRetry} onClick={onRetry}>
+            {latest ? 'Retry question' : 'Ask again'}
+          </button>
+        )}
+      </div>
+    </li>
   )
 }

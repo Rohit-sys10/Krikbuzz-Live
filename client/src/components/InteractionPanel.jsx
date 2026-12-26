@@ -91,7 +91,7 @@ export function InteractionPanel({
           hidden={activeTab !== 'ask'}
           className="p-4 sm:p-5"
         >
-          <AskMatch />
+          <AskMatch visible={!collapsed && activeTab === 'ask'} />
         </div>
       </div>
     </SectionCard>
