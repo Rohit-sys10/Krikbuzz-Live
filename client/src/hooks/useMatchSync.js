@@ -201,8 +201,7 @@ export function useMatchSync() {
               ? 'The live sequence needs to be restored.'
               : 'The live connection was interrupted.',
           )
-          if (event.code === 1008) void connect()
-          else scheduleReconnect()
+          scheduleReconnect()
         },
         onError: () => {
           if (!disposed) {

@@ -80,6 +80,7 @@ describe('live match configuration', () => {
     })
     expect(competition).toMatchObject({
       competitionMode: true,
+      clientUrls: [],
       simulatorEnabled: true,
       simulatorStartPaused: false,
       simulatorIdlePauseEnabled: false,
@@ -97,6 +98,18 @@ describe('live match configuration', () => {
       controlError = error
     }
     expect(controlError).toMatchObject({ status: 403, code: 'SIMULATOR_CONTROLS_DISABLED' })
+  })
+
+  it('only includes configured HTTPS browser origins in production', () => {
+    const config = envSchema.parse({
+      NODE_ENV: 'production',
+      MONGODB_URI: 'mongodb://localhost:27017/krikbuzz',
+      JWT_SECRET: 'production-secret-with-at-least-32-characters',
+      CLIENT_URL: 'https://krikbuzz.example/, http://localhost:5173',
+    })
+    expect(createRuntimeConfig(config, 'test-secret').clientUrls).toEqual(['https://krikbuzz.example'])
+    expect(createRuntimeConfig(envSchema.parse({}), 'test-secret').clientUrls)
+      .toEqual(['http://localhost:5173'])
   })
 })
 

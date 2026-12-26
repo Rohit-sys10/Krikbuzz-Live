@@ -1,11 +1,32 @@
 import { describe, expect, it, vi } from 'vitest'
 import { api } from '../src/services/api.js'
+import { resolveApiBaseUrl } from '../src/services/backendUrl.js'
 import {
   buildMatchWebSocketUrl,
   fetchMatchLeaderboard,
   fetchUserPredictions,
   submitPrediction,
 } from '../src/services/matchApi.js'
+
+describe('resolveApiBaseUrl', () => {
+  it.each(['https://api.example.test', 'https://api.example.test/api///'])(
+    'uses one API prefix and a root WebSocket endpoint for %s',
+    (value) => {
+      const baseURL = resolveApiBaseUrl(value, { requireHttps: true })
+      expect(api.getUri({ baseURL, url: '/matches' })).toBe('https://api.example.test/api/matches')
+      expect(buildMatchWebSocketUrl('demo', 9, baseURL))
+        .toBe('wss://api.example.test/ws?matchId=demo&since=9')
+    },
+  )
+
+  it.each([undefined, '/api', 'http://api.example.test', 'https://api.example.test/ws',
+    'https://api.example.test/api/api', 'https://api.example.test/api?token=value'])(
+    'rejects unusable Vercel configuration %s',
+    (value) => {
+      expect(() => resolveApiBaseUrl(value, { requireHttps: true })).toThrow(/VITE_API_BASE_URL/)
+    },
+  )
+})
 
 describe('buildMatchWebSocketUrl', () => {
   it('builds a local ws URL with encoded match and cursor parameters', () => {

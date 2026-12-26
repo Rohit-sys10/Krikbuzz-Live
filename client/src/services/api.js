@@ -1,9 +1,10 @@
 import axios from 'axios'
+import { resolveApiBaseUrl } from './backendUrl.js'
 
-const baseURL = import.meta.env.VITE_API_BASE_URL || '/api'
+export const apiBaseUrl = resolveApiBaseUrl(import.meta.env.VITE_API_BASE_URL)
 
 export const api = axios.create({
-  baseURL,
+  baseURL: apiBaseUrl,
   timeout: 15_000,
   headers: { 'Content-Type': 'application/json' },
 })

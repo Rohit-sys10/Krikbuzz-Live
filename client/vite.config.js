@@ -4,12 +4,16 @@ import { defineConfig } from 'vite'
 import { loadEnv } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
+import { resolveApiBaseUrl } from './src/services/backendUrl.js'
 
 const clientRoot = path.dirname(fileURLToPath(import.meta.url))
 const repoRoot = path.resolve(clientRoot, '..')
 
-export default defineConfig(({ mode }) => {
+export default defineConfig(({ mode, command }) => {
   const env = loadEnv(mode, repoRoot, ['VITE_', 'API_PROXY_TARGET'])
+  if (command === 'build') {
+    resolveApiBaseUrl(env.VITE_API_BASE_URL, { requireHttps: process.env.VERCEL === '1' })
+  }
 
   return {
     root: clientRoot,

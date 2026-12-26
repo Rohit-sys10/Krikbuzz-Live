@@ -133,18 +133,18 @@ refuses to overwrite an existing account, and works against whatever `MONGODB_UR
 ## Environment variables
 
 Use the repository-root `.env` locally. Set production values in the deployment platform instead
-of uploading a local `.env`: Railway receives backend variables (`PORT`, `NODE_ENV`,
+of uploading a local `.env`: Render receives backend variables (`NODE_ENV`,
 `MONGODB_URI`, `JWT_SECRET`, `JWT_EXPIRES_IN`, `CLIENT_URL`); Vercel receives the public
 `VITE_API_BASE_URL` build variable. Platform-provided values override local dotenv values.
 
 | Variable | Purpose |
 | --- | --- |
-| `PORT` | Backend port; defaults to `5000`, uses Railway's injected value when deployed. |
+| `PORT` | Backend port. Defaults to `5000` locally and uses Render's injected value when deployed. |
 | `NODE_ENV` | `development`, `test`, or `production`; defaults to `development`. |
 | `MONGODB_URI` | MongoDB connection string; required in production. |
 | `JWT_SECRET` | Backend-only signing secret (at least 32 characters); required in production. |
 | `JWT_EXPIRES_IN` | Token lifetime; defaults to `7d`. |
-| `CLIENT_URL` | Comma-separated allowed browser origins; defaults to `http://localhost:5173`. |
+| `CLIENT_URL` | Comma-separated exact browser origins. Development defaults to `http://localhost:5173`. Production allows only configured HTTPS origins. |
 | `SIMULATOR_ENABLED` | Enables automatic deliveries in development; defaults to `true`. Production/competition mode always enables the simulator; test mode always disables it. |
 | `SIMULATOR_INTERVAL_MS` | Automatic simulator target interval from 1–3000 ms; defaults to `2500`. |
 | `SIMULATOR_MANUAL_CONTROLS` | Development-only administrator pause/resume and one-delivery controls; defaults to `true`. |
@@ -540,13 +540,16 @@ deliveries share the server processing path.
 
 ## Production deployment
 
-**Railway backend** with service root `server` and one replica:
+**Render backend** with service root `server` and one instance:
 
 - Install with `npm ci --omit=dev`. Start with `npm start`. Use Node.js 20.19 or newer.
 - Set `NODE_ENV=production`, `MONGODB_URI` for a transaction-capable MongoDB deployment,
   `JWT_SECRET` (32 or more characters), and `CLIENT_URL` to the exact HTTPS frontend origin.
-  Railway provides `PORT`. The server listens on `0.0.0.0` in production. Configure the
-  health check at `/api/health`.
+  Render provides `PORT`. The server listens on `0.0.0.0` in production. Configure the
+  health check at `/api/health`. Keep the production database separate from local development.
+  Once Vercel assigns the production domain, update `CLIENT_URL` on Render to that exact
+  origin, for example `https://your-project.vercel.app`, and redeploy the existing service.
+  HTTP CORS and browser WebSocket upgrades both use this allowlist.
 - Provision an admin separately with `npm run create-admin` and `ADMIN_NAME`, `ADMIN_EMAIL`,
   and `ADMIN_PASSWORD` against the intended MongoDB database.
 - For chat, set `OPENAI_MODERATION_API_KEY`, `OPENAI_MODERATION_MODEL`, `OPENAI_MODERATION_RPM`,
@@ -560,14 +563,16 @@ deliveries share the server processing path.
 **Vercel frontend** with project root `client` and the Vite preset:
 
 - Install with `npm ci`, build with `npm run build`, publish `dist`.
-- Set `VITE_API_BASE_URL=https://<backend-host>/api` before the build. Browser WebSocket connections
-  use `wss://<backend-host>/ws` directly. The Vite development proxy is local only.
+- Set `VITE_API_BASE_URL=https://krikbuzz-live-ey9w.onrender.com/api` in the Production environment
+  before deployment. Keep Vercel's system environment variable exposure enabled so the build can
+  enforce an HTTPS backend URL. Browser WebSocket connections use
+  `wss://krikbuzz-live-ey9w.onrender.com/ws` directly. The Vite proxy serves local development.
 - `client/vercel.json` provides the SPA fallback for direct navigation and reloads. For another
   static host, configure the equivalent fallback and keep static asset requests routed to their files.
 - The build uses React's production runtime even when the local root `.env` sets the backend to
   development. The dashboard chunk loads after authentication.
 
-[Railway public networking](https://docs.railway.com/networking/public-networking) and
+[Render WebSockets](https://render.com/docs/websocket) and
 [Vercel SPA rewrites](https://vercel.com/docs/frameworks/frontend/vite)
 
 ## Authentication storage trade-off

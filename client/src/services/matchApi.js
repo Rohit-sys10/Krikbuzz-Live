@@ -1,4 +1,5 @@
-import { api } from './api.js'
+import { api, apiBaseUrl } from './api.js'
+import { resolveApiBaseUrl } from './backendUrl.js'
 
 export async function askMatch(matchId, question, { signal, conversationId, withMetadata = false } = {}) {
   const body = { question, ...(conversationId && { conversationId }) }
@@ -9,7 +10,7 @@ export async function askMatch(matchId, question, { signal, conversationId, with
 export function buildMatchWebSocketUrl(
   matchId,
   since,
-  baseUrl = import.meta.env.VITE_API_BASE_URL || '/api',
+  baseUrl = apiBaseUrl,
 ) {
   const normalizedMatchId = typeof matchId === 'string'
     ? matchId.trim().toLowerCase()
@@ -21,21 +22,11 @@ export function buildMatchWebSocketUrl(
     throw new TypeError('since must be a non-negative safe integer.')
   }
 
-  if (/^https?:\/\//i.test(baseUrl)) {
-    const apiUrl = new URL(baseUrl)
-    apiUrl.protocol = apiUrl.protocol === 'https:' ? 'wss:' : 'ws:'
-    apiUrl.pathname = apiUrl.pathname.replace(/\/api\/?$/, '').replace(/\/+$/, '') + '/ws'
-    apiUrl.search = ''
-    apiUrl.hash = ''
-    apiUrl.searchParams.set('matchId', normalizedMatchId)
-    apiUrl.searchParams.set('since', String(since))
-    return apiUrl.toString()
-  }
-
-  const protocol = globalThis.location?.protocol === 'https:' ? 'wss:' : 'ws:'
-  const host = globalThis.location?.host
-  if (!host) throw new Error('A browser location is required to build the WebSocket URL.')
-  const url = new URL(`${protocol}//${host}/ws`)
+  const base = resolveApiBaseUrl(baseUrl)
+  const location = base === '/api' ? globalThis.location : new URL(base)
+  if (!location?.host) throw new Error('A browser location is required to build the WebSocket URL.')
+  const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
+  const url = new URL(`${protocol}//${location.host}/ws`)
   url.searchParams.set('matchId', normalizedMatchId)
   url.searchParams.set('since', String(since))
   return url.toString()

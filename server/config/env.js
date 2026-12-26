@@ -35,9 +35,9 @@ export const envSchema = z
       z.string().min(32, 'JWT_SECRET must be at least 32 characters long.').optional(),
     ),
     JWT_EXPIRES_IN: z.string().trim().min(1).default('7d'),
-    CLIENT_URL: z.string().default('http://localhost:5173').refine((value) => {
+    CLIENT_URL: z.string().refine((value) => {
       try { return parseClientOrigins(value).length > 0 } catch { return false }
-    }, 'CLIENT_URL must contain comma-separated HTTP(S) origins without paths or credentials.'),
+    }, 'CLIENT_URL must contain comma-separated HTTP(S) origins without paths or credentials.').optional(),
     SIMULATOR_ENABLED: z.enum(['true', 'false']).default('true').transform((value) => value === 'true'),
     SIMULATOR_INTERVAL_MS: z.coerce.number().int().min(1).max(3000).default(2500),
     SIMULATOR_MANUAL_CONTROLS: z.enum(['true', 'false']).default('true').transform((value) => value === 'true'),
@@ -90,6 +90,8 @@ if (!jwtSecret) {
 }
 
 export function createRuntimeConfig(data, jwtSecret) {
+  const clientUrls = data.CLIENT_URL ? parseClientOrigins(data.CLIENT_URL) : []
+  if (data.NODE_ENV !== 'production' && !data.CLIENT_URL) clientUrls.push('http://localhost:5173')
   return Object.freeze({
     nodeEnv: data.NODE_ENV,
     isProduction: data.NODE_ENV === 'production',
@@ -99,7 +101,9 @@ export function createRuntimeConfig(data, jwtSecret) {
     mongodbUri: data.MONGODB_URI,
     jwtSecret,
     jwtExpiresIn: data.JWT_EXPIRES_IN,
-    clientUrls: parseClientOrigins(data.CLIENT_URL),
+    clientUrls: data.NODE_ENV === 'production'
+      ? clientUrls.filter((origin) => origin.startsWith('https://'))
+      : clientUrls,
     simulatorEnabled:
       data.NODE_ENV !== 'test' && (data.NODE_ENV === 'production' || data.SIMULATOR_ENABLED),
     simulatorIntervalMs: data.SIMULATOR_INTERVAL_MS,
