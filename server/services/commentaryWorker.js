@@ -49,7 +49,7 @@ export function createCommentaryWorker({
           commentaryLeaseUntil: new Date(time + LEASE_MS),
           commentaryAttempts: Math.min(MAX_ATTEMPTS, (job.commentaryAttempts ?? 0) + 1),
         } },
-        { new: true, timestamps: false },
+        { returnDocument: 'after', timestamps: false },
       ).lean()
       if (updated) claimed.push({ ball: updated, previousAttempts: job.commentaryAttempts ?? 0 })
     }

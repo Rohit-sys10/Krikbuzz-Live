@@ -1,3 +1,4 @@
+import { errorDiagnostic } from './utils/errorDiagnostic.js'
 import http from 'node:http'
 import { createApp } from './app.js'
 import { env } from './config/env.js'
@@ -92,6 +93,6 @@ process.on('SIGINT', () => shutdown('SIGINT'))
 process.on('SIGTERM', () => shutdown('SIGTERM'))
 
 start().catch((error) => {
-  console.error(`[server] Failed to start: ${error.message}`)
+  console.error('[server] Failed to start.', errorDiagnostic(error))
   process.exit(1)
 })

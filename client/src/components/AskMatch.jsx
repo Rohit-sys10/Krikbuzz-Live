@@ -27,6 +27,7 @@ function AskConversation({ matchId, cycle, token, userId, cooldown, visible }) {
   const [draft, setDraft] = useState('')
   const [expanded, setExpanded] = useState(false)
   const dialog = useRef(null)
+  const expandButton = useRef(null)
   const headingId = useId()
   const [store] = useState(() => createAskConversation({
     matchId, cycle, cooldown,
@@ -73,7 +74,7 @@ function AskConversation({ matchId, cycle, token, userId, cooldown, visible }) {
   return (
     <div className="min-w-0">
       <div className="mb-2 flex flex-wrap justify-between gap-1">
-        <button type="button" className={toolButton} aria-haspopup="dialog" onClick={() => setExpanded(true)}>
+        <button ref={expandButton} type="button" className={toolButton} aria-haspopup="dialog" onClick={() => setExpanded(true)}>
           <Maximize2 size={14} aria-hidden="true" /> Expand conversation
         </button>
         <ClearButton disabled={!conversation.turns.length && !draft} onClick={clear} />
@@ -82,7 +83,10 @@ function AskConversation({ matchId, cycle, token, userId, cooldown, visible }) {
       <dialog
         ref={dialog}
         aria-labelledby={headingId}
-        onClose={() => setExpanded(false)}
+        onClose={() => {
+          setExpanded(false)
+          if (visible) expandButton.current?.focus({ preventScroll: true })
+        }}
         className="fixed inset-0 m-auto max-h-[calc(100dvh-1.5rem)] w-[calc(100%-1.5rem)] max-w-2xl overflow-hidden rounded-2xl border border-line bg-surface p-0 text-foreground shadow-2xl backdrop:bg-black/70"
       >
         {expanded && (

@@ -96,13 +96,15 @@ export const useAuthStore = create((set, get) => ({
     if (status === 'authenticated' && get().user) return
 
     set({ status: 'restoring' })
+    const isCurrent = () => get().token === token && get().status === 'restoring'
     try {
       const user = await authApi.fetchCurrentUser()
+      if (!isCurrent()) return
       setAuthToken(token)
       writeSession(token, user)
       set({ user, status: 'authenticated' })
     } catch {
-      get().logout()
+      if (isCurrent()) get().logout()
     }
   },
 }))

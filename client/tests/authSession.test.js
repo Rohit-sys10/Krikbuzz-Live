@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from '../src/services/api.js'
 
 class MemoryStorage {
@@ -87,4 +87,43 @@ describe('tab-local authentication storage', () => {
     expect(tabA.getItem('krikbuzz.token')).toBe('admin-token')
     expect(JSON.parse(tabA.getItem('krikbuzz.user')).role).toBe('admin')
   })
+})
+
+
+it.each(['resolve', 'reject'])('preserves the newer tab session when restoration later %ss', async (outcome) => {
+  const { useAuthStore } = await import('../src/stores/authStore.js')
+  const user = { id: 'new-fan', role: 'fan', name: 'New Fan' }
+  useAuthStore.getState().applySession('old-token', { id: 'old-admin', role: 'admin' })
+  useAuthStore.setState({ status: 'restoring' })
+  let complete
+  const request = vi.spyOn(api, 'get').mockImplementationOnce(() => new Promise((resolve, reject) => {
+    complete = outcome === 'resolve' ? () => resolve({ data: { user: { id: 'old-admin', role: 'admin' } } })
+      : () => reject(new Error('Old session expired'))
+  }))
+  try {
+    const restoring = useAuthStore.getState().restoreSession()
+    useAuthStore.getState().applySession('new-token', user)
+    complete()
+    await restoring
+    expect(useAuthStore.getState()).toMatchObject({ user, token: 'new-token', status: 'authenticated' })
+    expect(sessionStorage.getItem('krikbuzz.token')).toBe('new-token')
+    expect(JSON.parse(sessionStorage.getItem('krikbuzz.user'))).toEqual(user)
+  } finally {
+    request.mockRestore()
+    useAuthStore.getState().logout()
+  }
+})
+
+it('does not clear a new authenticated session on a late anonymous 401', async () => {
+  const { useAuthStore } = await import('../src/stores/authStore.js')
+  useAuthStore.getState().logout()
+  await expect(api.get('/auth/me', {
+    adapter: async (config) => {
+      expect(config.headers.Authorization).toBeUndefined()
+      useAuthStore.getState().applySession('new-token', { id: 'new-fan', role: 'fan' })
+      throw Object.assign(new Error('Unauthenticated'), { config, response: { status: 401 } })
+    },
+  })).rejects.toThrow('Unauthenticated')
+  expect(useAuthStore.getState().token).toBe('new-token')
+  useAuthStore.getState().logout()
 })

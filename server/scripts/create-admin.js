@@ -8,6 +8,8 @@ import { z } from 'zod'
 import { connectDatabase } from '../config/db.js'
 import { User } from '../models/User.js'
 import { hashPassword } from '../utils/password.js'
+import { passwordSchema } from '../validators/auth.validator.js'
+import { errorDiagnostic } from '../utils/errorDiagnostic.js'
 
 const adminSchema = z.object({
   name: z
@@ -20,12 +22,7 @@ const adminSchema = z.object({
     .trim()
     .toLowerCase()
     .email('ADMIN_EMAIL must be a valid email address.'),
-  password: z
-    .string({ error: 'ADMIN_PASSWORD is required.' })
-    .min(8, 'ADMIN_PASSWORD must be at least 8 characters.')
-    .max(72, 'ADMIN_PASSWORD must be at most 72 characters.')
-    .regex(/[A-Za-z]/, 'ADMIN_PASSWORD must include at least one letter.')
-    .regex(/[0-9]/, 'ADMIN_PASSWORD must include at least one number.'),
+  password: passwordSchema,
 })
 
 const parsed = adminSchema.safeParse({
@@ -59,7 +56,7 @@ try {
     console.log(`Administrator account created for ${email}.`)
   }
 } catch (error) {
-  console.error(`Failed to create administrator: ${error.message}`)
+  console.error('Failed to create administrator.', errorDiagnostic(error))
   process.exitCode = 1
 } finally {
   if (database) {

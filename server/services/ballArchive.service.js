@@ -1,3 +1,4 @@
+import { errorDiagnostic } from '../utils/errorDiagnostic.js'
 import crypto from 'node:crypto'
 import { gzip, gunzip } from 'node:zlib'
 import { promisify } from 'node:util'
@@ -374,7 +375,7 @@ export function startBallArchiveService({
     try {
       await activePass
     } catch (error) {
-      logger.error?.(`[archive] Archival pass failed: ${error.message}`, error)
+      logger.error?.('[archive] Archival pass failed.', errorDiagnostic(error))
     } finally {
       activePass = null
       if (!stopped) timer = setTimeoutFn(() => {

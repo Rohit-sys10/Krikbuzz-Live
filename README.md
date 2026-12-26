@@ -67,7 +67,7 @@ Redis Pub/Sub remains deferred.
 
 ### Prerequisites
 
-- Node.js 20 or newer (tested on Node 24).
+- Node.js 20.19 or newer.
 - A MongoDB connection string for real persistence. Transactional match services require a replica
   set or sharded cluster (MongoDB Atlas supports this); a standalone server is insufficient.
 
@@ -225,7 +225,9 @@ All errors use the shape `{ "error": { "code", "message", "details?" } }`.
 
 `201` → `{ "token": "<jwt>", "user": { "id", "name", "email", "role": "fan" } }`
 Public signup **always** creates a `fan`; any submitted `role` is ignored.
-Validation rules: name 2–60 chars, valid email, password 8–72 chars with a letter and a number.
+Validation rules include a 2 to 60 character name, a valid email, and a password with at least
+eight characters, at most 72 UTF-8 bytes, and a letter and a number. Legacy passwords above
+the bcrypt byte limit need to be reset through an authorized administrative workflow.
 `409 EMAIL_IN_USE` for duplicates (email is normalized to lowercase).
 
 ### `POST /api/auth/login`

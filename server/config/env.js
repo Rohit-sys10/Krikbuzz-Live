@@ -11,6 +11,17 @@ export const repoRoot = path.resolve(serverRoot, '..')
 dotenv.config({ path: path.join(repoRoot, '.env'), quiet: true })
 dotenv.config({ path: path.join(repoRoot, '.env.development.local'), quiet: true })
 
+function parseClientOrigins(value) {
+  return value.split(',').map((entry) => entry.trim()).filter(Boolean).map((entry) => {
+    const origin = new URL(entry)
+    if (!['http:', 'https:'].includes(origin.protocol) || origin.username || origin.password ||
+        origin.search || origin.hash || !/^\/+$/u.test(origin.pathname)) {
+      throw new Error('Invalid client origin')
+    }
+    return origin.origin
+  })
+}
+
 export const envSchema = z
   .object({
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
@@ -24,7 +35,9 @@ export const envSchema = z
       z.string().min(32, 'JWT_SECRET must be at least 32 characters long.').optional(),
     ),
     JWT_EXPIRES_IN: z.string().trim().min(1).default('7d'),
-    CLIENT_URL: z.string().trim().min(1).default('http://localhost:5173'),
+    CLIENT_URL: z.string().default('http://localhost:5173').refine((value) => {
+      try { return parseClientOrigins(value).length > 0 } catch { return false }
+    }, 'CLIENT_URL must contain comma-separated HTTP(S) origins without paths or credentials.'),
     SIMULATOR_ENABLED: z.enum(['true', 'false']).default('true').transform((value) => value === 'true'),
     SIMULATOR_INTERVAL_MS: z.coerce.number().int().min(1).max(3000).default(2500),
     SIMULATOR_MANUAL_CONTROLS: z.enum(['true', 'false']).default('true').transform((value) => value === 'true'),
@@ -72,7 +85,7 @@ if (!jwtSecret) {
   // but invalidates issued tokens whenever the process restarts.
   jwtSecret = crypto.randomBytes(48).toString('hex')
   if (data.NODE_ENV === 'development') {
-    console.warn('[env] JWT_SECRET is not set. Using an ephemeral development secret; set JWT_SECRET in server/.env to keep sessions across restarts.')
+    console.warn('[env] JWT_SECRET is not set. Using an ephemeral development secret; set JWT_SECRET in the repository-root .env to keep sessions across restarts.')
   }
 }
 
@@ -86,9 +99,7 @@ export function createRuntimeConfig(data, jwtSecret) {
     mongodbUri: data.MONGODB_URI,
     jwtSecret,
     jwtExpiresIn: data.JWT_EXPIRES_IN,
-    clientUrls: data.CLIENT_URL.split(',')
-      .map((origin) => origin.trim().replace(/\/+$/, ''))
-      .filter(Boolean),
+    clientUrls: parseClientOrigins(data.CLIENT_URL),
     simulatorEnabled:
       data.NODE_ENV !== 'test' && (data.NODE_ENV === 'production' || data.SIMULATOR_ENABLED),
     simulatorIntervalMs: data.SIMULATOR_INTERVAL_MS,

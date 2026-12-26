@@ -39,6 +39,16 @@ describe('live match configuration', () => {
     ).toBe(false)
   })
 
+  it('normalizes browser origins and rejects paths, credentials and empty allowlists', () => {
+    const config = envSchema.parse({ CLIENT_URL: 'https://Example.com/, http://localhost:5173' })
+    expect(createRuntimeConfig(config, 'test-secret').clientUrls).toEqual([
+      'https://example.com', 'http://localhost:5173',
+    ])
+    for (const CLIENT_URL of ['*,', ',', 'https://example.com/app', 'https://test@example.com']) {
+      expect(envSchema.safeParse({ CLIENT_URL }).success).toBe(false)
+    }
+  })
+
   it('forces always-on, non-interactive competition mode and keeps archive opt-in', () => {
     const controlEnabledDevelopment = createRuntimeConfig(
       envSchema.parse({ NODE_ENV: 'development' }),

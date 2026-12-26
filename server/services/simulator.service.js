@@ -1,3 +1,4 @@
+import { errorDiagnostic } from '../utils/errorDiagnostic.js'
 import { env } from '../config/env.js'
 import {
   advanceDemoCycle,
@@ -202,8 +203,7 @@ export function createSimulator({
     try {
       await simulateOnce('demo')
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error)
-      logger.error?.(`[simulator] Delivery cycle failed: ${message}`, error)
+      logger.error?.('[simulator] Delivery cycle failed.', errorDiagnostic(error))
     }
   }
 

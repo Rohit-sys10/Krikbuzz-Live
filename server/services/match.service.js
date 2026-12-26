@@ -195,7 +195,7 @@ export async function initializeDemoMatch({ maxOvers = env.demoMaxOvers } = {}) 
     const match = await Match.findOneAndUpdate(
       { matchId: 'demo' },
       { $setOnInsert: initialState },
-      { upsert: true, new: true, setDefaultsOnInsert: true, runValidators: true },
+      { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true, runValidators: true },
     ).lean()
     if (!match) throw new Error('Demo match initialization returned no match document.')
     return match

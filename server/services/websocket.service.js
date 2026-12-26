@@ -1,3 +1,4 @@
+import { errorDiagnostic } from '../utils/errorDiagnostic.js'
 import { WebSocket, WebSocketServer } from 'ws'
 import { env } from '../config/env.js'
 import { Match } from '../models/Match.js'
@@ -80,8 +81,9 @@ export function createWebSocketServer(httpServer, {
     throw new TypeError('An HTTP server is required for WebSocket transport.')
   }
 
-  const wss = new WebSocketServer({ noServer: true })
+  const wss = new WebSocketServer({ noServer: true, maxPayload: 1024 })
   const connectionsByMatch = new Map()
+  const permittedOrigins = new Set(allowedOrigins.map(normalizeOrigin).filter(Boolean))
   const heartbeat = setInterval(() => {
     for (const sockets of connectionsByMatch.values()) {
       for (const socket of sockets) {
@@ -94,7 +96,7 @@ export function createWebSocketServer(httpServer, {
           try {
             socket.ping()
           } catch (error) {
-            logger.error?.('[websocket] Ping failed.', error)
+            logger.error?.('[websocket] Ping failed.', errorDiagnostic(error))
             socket.terminate()
           }
         }
@@ -134,7 +136,7 @@ export function createWebSocketServer(httpServer, {
     try {
       payload = JSON.stringify(event)
     } catch (error) {
-      logger.error?.('[websocket] Event serialization failed.', error)
+      logger.error?.('[websocket] Event serialization failed.', errorDiagnostic(error))
       return 0
     }
 
@@ -196,7 +198,7 @@ export function createWebSocketServer(httpServer, {
           socket.slowClientMisses = 0
         }
       } catch (error) {
-        logger.error?.('[websocket] Failed to send a match event.', error)
+        logger.error?.('[websocket] Failed to send a match event.', errorDiagnostic(error))
         socket.terminate()
       }
     }
@@ -221,8 +223,7 @@ export function createWebSocketServer(httpServer, {
 
     const origin = normalizeOrigin(request.headers.origin)
     if (origin) {
-      const permitted = new Set(allowedOrigins.map(normalizeOrigin).filter(Boolean))
-      if (!permitted.has(origin)) {
+      if (!permittedOrigins.has(origin)) {
         socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n')
         socket.destroy()
         return
@@ -237,7 +238,7 @@ export function createWebSocketServer(httpServer, {
         return
       }
     } catch (error) {
-      logger.error?.('[websocket] Match lookup failed during upgrade.', error)
+      logger.error?.('[websocket] Match lookup failed during upgrade.', errorDiagnostic(error))
       socket.write('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n')
       socket.destroy()
       return
@@ -291,7 +292,7 @@ export function createWebSocketServer(httpServer, {
       unregister(parsed.matchId, socket)
     })
     socket.on('error', (error) => {
-      logger.error?.(`[websocket] Client error for match ${parsed.matchId}.`, error)
+      logger.error?.(`[websocket] Client error for match ${parsed.matchId}.`, errorDiagnostic(error))
       socket.terminate()
     })
 
@@ -414,7 +415,7 @@ export function createWebSocketServer(httpServer, {
         }
         socket.pendingCommentary.clear()
       } catch (error) {
-        logger.error?.(`[websocket] Replay failed for match ${parsed.matchId}.`, error)
+        logger.error?.(`[websocket] Replay failed for match ${parsed.matchId}.`, errorDiagnostic(error))
         closeSocket(socket, 1011, 'Replay unavailable')
       }
     })()

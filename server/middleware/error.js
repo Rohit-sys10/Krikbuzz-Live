@@ -1,13 +1,14 @@
+import { errorDiagnostic } from '../utils/errorDiagnostic.js'
 import mongoose from 'mongoose'
 import { HttpError } from '../utils/HttpError.js'
 
-export function notFound(req, _res, next) {
-  next(new HttpError(404, 'NOT_FOUND', `Route ${req.method} ${req.originalUrl} was not found.`))
+export function notFound(_req, _res, next) {
+  next(new HttpError(404, 'NOT_FOUND', 'Route was not found.'))
 }
 
 export function errorHandler(err, _req, res, next) {
   if (res.headersSent) {
-    return next(err)
+    return next(new Error('Response failed after headers were sent.'))
   }
 
   let status = 500
@@ -47,7 +48,7 @@ export function errorHandler(err, _req, res, next) {
   }
 
   if (status >= 500) {
-    console.error('[error]', err)
+    console.error('[error]', errorDiagnostic(err))
   }
 
   res.status(status).json({

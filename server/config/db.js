@@ -26,10 +26,9 @@ export async function connectDatabase(uri = env.mongodbUri) {
   console.log('[db] MONGODB_URI is not set. Using a temporary in-memory MongoDB replica set for local development (data is lost on restart).')
 
   if (env.nodeEnv === 'development') {
-    const { DEMO_ACCOUNTS, seedDemoUsers } = await import('../services/demoSeed.service.js')
+    const { seedDemoUsers } = await import('../services/demoSeed.service.js')
     await seedDemoUsers()
-    const hints = DEMO_ACCOUNTS.map((account) => `${account.role}: ${account.email} / ${account.password}`)
-    console.log(`[db] Seeded demo accounts — ${hints.join(', ')}`)
+    console.log('[db] Seeded local demo accounts. See the README for local sign-in details.')
   }
 
   return {

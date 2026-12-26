@@ -60,7 +60,7 @@ api.interceptors.response.use(
       if (typeof authorization === 'string' && authorization.startsWith('Bearer ')) {
         requestToken = authorization.slice('Bearer '.length)
       }
-      if (!requestToken || requestToken === currentToken) unauthorizedHandler()
+      if (requestToken && requestToken === currentToken) unauthorizedHandler()
     }
 
     return Promise.reject(error)

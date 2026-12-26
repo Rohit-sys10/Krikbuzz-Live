@@ -87,6 +87,17 @@ describe('POST /api/auth/signup', () => {
     expect(stored.role).toBe('fan')
   })
 
+  it('bounds passwords by UTF-8 bytes before calling bcrypt', async () => {
+    const email = 'password-length@example.test'
+    const password = 'A1' + 'é'.repeat(36)
+    await request(app).post('/api/auth/signup').send({ name: 'Fan', email, password }).expect(400)
+    await request(app).post('/api/auth/login').send({ email, password }).expect(400)
+    expect(await User.exists({ email })).toBeNull()
+    await request(app).post('/api/auth/signup').send({
+      name: 'Fan', email, password: 'A1' + 'é'.repeat(35),
+    }).expect(201)
+  })
+
   it('normalizes the email address', async () => {
     const res = await signupFan({ email: '  Fan@Example.COM ' })
 

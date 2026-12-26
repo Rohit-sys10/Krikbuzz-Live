@@ -1,11 +1,14 @@
 import { z } from 'zod'
 
-export const passwordSchema = z
-  .string({ error: 'Password is required.' })
+const passwordInput = z.string({ error: 'Password is required.' })
+const fitsBcrypt = (password) => Buffer.byteLength(password, 'utf8') <= 72
+const passwordByteMessage = 'Password must be at most 72 UTF-8 bytes.'
+
+export const passwordSchema = passwordInput
   .min(8, 'Password must be at least 8 characters.')
-  .max(72, 'Password must be at most 72 characters.')
   .regex(/[A-Za-z]/, 'Password must include at least one letter.')
   .regex(/[0-9]/, 'Password must include at least one number.')
+  .refine(fitsBcrypt, passwordByteMessage)
 
 const emailSchema = z
   .string({ error: 'Email is required.' })
@@ -26,10 +29,7 @@ export const signupSchema = z.object({
 
 export const loginSchema = z.object({
   email: emailSchema,
-  password: z
-    .string({ error: 'Password is required.' })
-    .min(1, 'Password is required.')
-    .max(72, 'Password is too long.'),
+  password: passwordInput.min(1, 'Password is required.').refine(fitsBcrypt, passwordByteMessage),
   // Optional role the caller expects. Checked against the verified account
   // role after the password succeeds, so admin login uses the same system.
   expectedRole: z.enum(['fan', 'admin'], { error: 'expectedRole must be fan or admin.' }).optional(),

@@ -334,6 +334,21 @@ describe('WebSocket match transport', () => {
     ).resolves.toBe(400)
   })
 
+  it('rejects a WebSocket upgrade from an unlisted browser origin', async () => {
+    await expect(new Promise((resolve, reject) => {
+      const socket = new WebSocket(`${baseUrl}/ws?matchId=demo&since=0`, { origin: 'https://other-origin.example' })
+      socket.once('open', () => {
+        socket.close()
+        reject(new Error('Unexpected WebSocket origin accepted'))
+      })
+      socket.once('unexpected-response', (_request, response) => {
+        response.resume()
+        resolve(response.statusCode)
+      })
+      socket.once('error', reject)
+    })).resolves.toBe(403)
+  })
+
   it('rejects unknown matches and invalid since values', async () => {
     const unknown = await new Promise((resolve) => {
       const socket = new WebSocket(`${baseUrl}/ws?matchId=missing&since=0`)
