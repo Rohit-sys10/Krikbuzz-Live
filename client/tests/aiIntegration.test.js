@@ -65,3 +65,14 @@ it('honors Retry-After seconds and dates with a one-minute default', () => {
     .toBe(now + 8_000)
   expect(askRetryDeadline({}, now)).toBe(now + 60_000)
 })
+
+it('forwards only the conversation identifier and describes clarification and expiration', async () => {
+  const id = '029108dd-5874-4df4-9d6a-974cd6935cfc'
+  const data = { answer: 'Which over do you mean?', status: 'clarify' }
+  const post = vi.spyOn(api, 'post').mockResolvedValue({ data })
+  await expect(askMatch('demo', 'That over?', { conversationId: id, withMetadata: true }))
+    .resolves.toEqual(data)
+  expect(post).toHaveBeenCalledWith('/matches/demo/ask', { question: 'That over?', conversationId: id }, { signal: undefined })
+  expect(describeAskAnswer(data.answer, 1, data.status)).toEqual({ label: 'Please clarify', text: data.answer })
+  expect(describeAskAnswer('Start again.', 1, 'reset').label).toBe('Start a new question')
+})

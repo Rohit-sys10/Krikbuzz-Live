@@ -106,8 +106,8 @@ function responseError(provider, response, data, time) {
   return new AiError('upstream', provider, { status })
 }
 
-function requestOptions(provider, model, text, instructions, classify, outputTokens) {
-  const schema = classify ? verdictSchema : outputTokens ? commentarySchema : null
+function requestOptions(provider, model, text, instructions, classify, outputTokens, responseSchema) {
+  const schema = responseSchema ?? (classify ? verdictSchema : outputTokens ? commentarySchema : null)
   switch (provider) {
     case 'openai':
       return ['https://api.openai.com/v1/moderations', { model, input: text }]
@@ -119,7 +119,7 @@ function requestOptions(provider, model, text, instructions, classify, outputTok
           contents: [{ role: 'user', parts: [{ text }] }],
           safetySettings: geminiSafety,
           generationConfig: {
-            maxOutputTokens: outputTokens ?? (classify ? 64 : 256),
+            maxOutputTokens: outputTokens ?? (classify ? 64 : responseSchema ? 512 : 256),
             ...(schema && { responseMimeType: 'application/json', responseJsonSchema: schema }),
           },
         },
@@ -132,7 +132,7 @@ function requestOptions(provider, model, text, instructions, classify, outputTok
         ...(schema && {
           response_format: {
             type: 'json_schema',
-            json_schema: { name: classify ? 'chat_verdict' : 'ball_commentary', strict: true, schema },
+            json_schema: { name: classify ? 'chat_verdict' : responseSchema ? 'match_query' : 'ball_commentary', strict: true, schema },
           },
         }),
       }]
@@ -184,8 +184,8 @@ function normalize(provider, data, classify) {
   throw new AiError('invalid_response', provider)
 }
 
-export async function callProvider(provider, config, { text, instructions, classify, fetch, timeoutMs, now, deadline, outputTokens }) {
-  const [url, body] = requestOptions(provider, config.model, text, instructions, classify, outputTokens)
+export async function callProvider(provider, config, { text, instructions, classify, fetch, timeoutMs, now, deadline, outputTokens, responseSchema }) {
+  const [url, body] = requestOptions(provider, config.model, text, instructions, classify, outputTokens, responseSchema)
   const timeout = AbortSignal.timeout(timeoutMs)
   const signal = deadline ? AbortSignal.any([deadline, timeout]) : timeout
   const auth = provider === 'gemini' ? { 'x-goog-api-key': config.key } : { Authorization: `Bearer ${config.key}` }

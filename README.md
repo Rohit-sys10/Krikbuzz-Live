@@ -431,12 +431,26 @@ during generation, failure or quota exhaustion. At 2.5 seconds per delivery, a b
 commentary requests per day covers at most 400 of 34,560 deliveries (1.16%) at the eight-ball limit,
 before token and failure losses. Effective coverage depends on the actual batch size.
 
-Authenticated `POST /api/matches/:id/ask` accepts `{ question }` with 1?160 trimmed characters and
-returns `{ answer }`. The endpoint accepts five validated attempts per account per minute and
-returns `Retry-After` on 429. Supported questions cover score, top scorer, wickets, run rate,
-chase target and supported over totals, including the previous cycle's final over when its stored
-boundary is available. Provider refusal, missing facts, unsupported questions and recorded-data
-fallback have separate outcomes. The browser renders plain text and calls only the application API.
+Authenticated `POST /api/matches/:id/ask` accepts `{ question }` with 1 to 160 trimmed
+characters and still returns `{ answer }`. Pass the optional `conversationId` from a prior
+response to ask a follow-up. Each account has five validated attempts per minute, with
+`Retry-After` on 429. Answers are private to the tab and render as plain text.
+
+Ask about the live score, previous innings, players at the crease, batting or bowling figures,
+player comparisons, boundaries, extras, dot balls, recent deliveries, overs and over comparisons,
+chase requirements, phases, partnerships and match summaries. For example, ask "Compare Ari Vale
+and Mira Sol by runs" and then "What is the second player's strike rate?" Named stands require
+recorded evidence for both batters. Phase labels divide the scheduled innings into thirds.
+Previous-cycle support covers its final over when the archived or live boundary is verifiable.
+Official powerplay analysis, predictions, private data and absent or incomplete statistics are
+unavailable. Delivery-derived full-cycle reads are capped at 1,500 attempts.
+
+Local statistical matching and bounded Gemini/Groq intent planning share the existing AI provider
+and Q&A quota controls. Verified facts come from MongoDB and the existing hot/cold replay layer.
+The model can choose among exact server-authored phrasings. The dashboard labels recorded-data
+fallback when generation is unavailable or the match advances during formatting. Conversations
+expire after 20 minutes of inactivity or when the cycle changes. Only five recent turns of
+resolved references are retained in process memory.
 
 ### Module 6.4 isolated benchmark
 

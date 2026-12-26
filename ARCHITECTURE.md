@@ -326,7 +326,7 @@ scoring logic or access models directly from route handlers.
 | `GET /api/matches/:id/leaderboard`                  | Implemented; public all-cycle aggregate with deterministic ties and privacy-safe fan projection. |
 | `POST /api/matches/:id/chat`                        | Bearer auth and trimmed `{ text }` up to 280 characters. Approved messages persist before broadcast and return `201 { message }`. Returns `422` for rejection, `503` without a reliable decision and `429` with `Retry-After` beyond five validated account attempts per rolling ten seconds. |
 | `GET /api/matches/:id/chat`                         | Public approved match history across cycles, newest first. Returns `{ messages, nextCursor }`, with optional `before` and `limit` (20 default, 50 maximum). |
-| `POST /api/matches/:id/ask`                         | Bearer auth and `{ question }` up to 160 characters. Returns `{ answer }`. Five attempts per rolling minute per account. Unsupported and unavailable statistics receive a factual refusal. |
+| `POST /api/matches/:id/ask` | Bearer auth. Strict body `{ question, conversationId? }` with 1 to 160 characters and an optional server-issued UUID. Returns `{ answer, status, snapshot?, conversationId? }`. Five validated attempts per rolling minute with `Retry-After`. |
 | `GET /ws?matchId=demo&since=sequence`               | Implemented; attached native `ws` transport publishes committed ball events, replays archived/live balls after the cursor in bounded batches, and merges/deduplicates buffered live events using the sequence high-watermark. |
 
 All successful response projections omit MongoDB `_id`/`__v` and unrelated database fields. Match
@@ -347,13 +347,29 @@ optional classifier. Missing, uncertain and malformed decisions fail closed. The
 blocks configured secret values and recognizable formats in text. Arbitrary secrets in free text
 may evade pattern detection.
 
-Ask the Match recognizes a bounded grammar for score, top scorer, wickets, run rate, chase target,
-last completed over and the previous cycle’s final over. Score and batter statistics come from a
-single Match snapshot. Over runs sum stored deliveries, including extras, through that snapshot
-boundary. Previous-cycle queries use the recorded cycle-start sequence and read at most 100 recent
-deliveries before it from hot/cold storage. Incomplete evidence yields a refusal. Gemini or optional
-Groq can select an exact server-rendered sentence after moderation. The backend labels a factual
-fallback during quota or provider failures and refreshes facts if the match advanced during formatting.
+Ask the Match tries local statistical intent recognition first. For other phrasing, approved
+questions go through a strict JSON-schema Gemini/Groq planner using the existing Q&A budget.
+The backend validates up to four typed operations, public roster identities and bounded
+parameters. The planner receives the question, public player names and IDs, innings/over bounds
+and resolved conversation references. Provider output carries no executable operations.
+
+`askStatistics.js` reads persisted innings and player aggregates or bounded hot/cold deliveries
+fenced by `lastSeq`. Delivery-based totals require complete evidence for their scope. Previous-cycle
+final-over queries use at most 100 deliveries before the recorded start boundary. A 256-entry
+in-process cache stores deterministic facts keyed by match, cycle, innings, sequence and operation.
+The service rechecks the snapshot after formatting and recomputes facts if the match advanced.
+Only exact server-authored answer candidates qualify as verified AI wording.
+
+The optional conversation UUID is scoped to the authenticated user, match and cycle. Up to 512
+conversations each keep five turns of resolved player and over references, with a 20-minute
+inactivity lifetime and no persistence. Clients submit the UUID alone as context. Responses use
+`verified`, `fallback`, `clarify`, `unsupported`, `unavailable` or `reset` status and a sequence
+snapshot when available. Provider moderation, planning and formatting share a nine-second
+deadline. If moderation is unavailable, local fallback is limited to statistical vocabulary and
+public roster names. Ask allows up to 16 in-flight requests per API process and one per account and match.
+Optional statistical history reads check cancellation and set MongoDB query time bounds; they
+take no match-write queue slot. Rate limiting, generation reservation and provider backoff reuse
+the existing services. The client retains at most five display exchanges in the Ask panel.
 
 ## 6. Frontend architecture
 

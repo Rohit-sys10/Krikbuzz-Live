@@ -1,4 +1,4 @@
-﻿import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Send } from 'lucide-react'
 import { askMatch } from '../services/matchApi.js'
 import { useMatchStore } from '../stores/matchStore.js'
@@ -10,6 +10,7 @@ const SUGGESTIONS = [
   ['Current score', 'What is the current score?'],
   ['Top scorer', 'Who is the top scorer?'],
   ['Last over', 'How many runs were scored in the last completed over?'],
+  ['Chase', 'How many runs are needed to win the chase?'],
 ]
 
 export function AskMatch() {
@@ -30,6 +31,8 @@ function AskSession({ token, matchId, cycle }) {
 function AskComposer({ matchId, cycle, token, retryAt, setRetryAt }) {
   const [question, setQuestion] = useState('')
   const [answer, setAnswer] = useState(null)
+  const [exchanges, setExchanges] = useState([])
+  const conversationId = useRef(null)
   const [error, setError] = useState('')
   const [pending, setPending] = useState(false)
   const [now, setNow] = useState(Date.now)
@@ -61,8 +64,21 @@ function AskComposer({ matchId, cycle, token, retryAt, setRetryAt }) {
     setError('')
     setAnswer(null)
     try {
-      const response = await askMatch(matchId, question.trim(), { signal: controller.signal })
-      if (isCurrent()) setAnswer(describeAskAnswer(response, cycle))
+      const submitted = question.trim()
+      const response = await askMatch(matchId, submitted, {
+        signal: controller.signal, conversationId: conversationId.current, withMetadata: true,
+      })
+      if (!isCurrent()) return
+      const next = describeAskAnswer(response.answer, cycle, response.status)
+      if (response.status === 'reset') {
+        conversationId.current = null
+        setExchanges([])
+      } else {
+        if (response.conversationId) conversationId.current = response.conversationId
+        setExchanges((previous) => [...previous, { question: submitted, ...next }].slice(-5))
+        setQuestion('')
+      }
+      setAnswer(next)
     } catch (failure) {
       if (!isCurrent()) return
       const { status, headers, data } = failure.response ?? {}
@@ -98,6 +114,19 @@ function AskComposer({ matchId, cycle, token, retryAt, setRetryAt }) {
         ))}
       </div>
 
+      {exchanges.length > 1 && (
+        <details className="mb-3 text-xs text-muted">
+          <summary className="cursor-pointer">Earlier questions</summary>
+          <ol className="mt-2 max-h-36 space-y-2 overflow-auto">
+            {exchanges.slice(0, answer ? -1 : exchanges.length).map((entry, index) => (
+              <li key={index} className="break-words">
+                <p className="font-semibold text-foreground">{entry.question}</p>
+                <p>{entry.text}</p>
+              </li>
+            ))}
+          </ol>
+        </details>
+      )}
       <div className="flex min-h-20 flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-line px-4 py-5 text-center text-sm text-muted" role="status">
         {answer && <span className="text-xs font-semibold">{answer.label}</span>}
         <span className="max-w-full break-words">{pending ? 'Checking match data…' : answer?.text ?? 'Answers use recorded match data.'}</span>
@@ -113,7 +142,9 @@ function AskComposer({ matchId, cycle, token, retryAt, setRetryAt }) {
             id="ask-match-question"
             type="text"
             className="field min-w-0 flex-1"
-            placeholder={token ? 'What is the current score?' : 'Sign in to ask a question'}
+            placeholder={token
+              ? exchanges.length ? 'Ask a follow-up' : 'What is the current score?'
+              : 'Sign in to ask a question'}
             maxLength={160}
             value={question}
             onChange={(event) => setQuestion(event.target.value)}

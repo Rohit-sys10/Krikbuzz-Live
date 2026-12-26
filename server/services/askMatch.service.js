@@ -1,116 +1,174 @@
-import { readBallsBefore } from './ballArchive.service.js'
+import { randomUUID } from 'node:crypto'
+import { containsSensitiveAiInput } from './ai.service.js'
+import { askPlan, localPlan, refusedQuestion, safeLocalFallback } from './askIntents.js'
+import { createAskStatistics } from './askStatistics.js'
 import { getMatchById } from './match.service.js'
-import { calculateRunRate, formatOvers } from '../utils/cricket.utils.js'
 import { HttpError } from '../utils/HttpError.js'
 
-const supported = [
-  ['score', /^(?:(?:what is|what's|show me) (?:the )?)?(?:current )?score(?: (?:right )?now)?$/],
-  ['scorer', /^(?:(?:(?:who is|who's|show me) (?:the )?)?(?:current )?(?:top|highest|leading) (?:run )?scorer|who (?:has )?scored the most runs)$/],
-  ['wickets', /^(?:how many wickets(?: have fallen| are down| has the batting team lost)?|wickets(?: lost)?|(?:what is|what's) the wicket count)$/],
-  ['rate', /^(?:(?:what is|what's|show me) (?:the )?)?(?:current )?run rate$/],
-  ['last-over', /^(?:(?:last|previous) over(?: runs)?|(?:how many runs|what were the runs) (?:were scored )?in (?:the )?(?:last|previous) (?:completed )?over)$/],
-  ['previous-cycle-over', /^(?:previous cycle(?:'s)? (?:last|final) over(?: runs)?|(?:last|final) over(?: runs)? (?:of|in) (?:the )?previous cycle)$/],
-  ['target', /^(?:(?:what is|what's|show me) (?:the )?)?(?:chase )?target$/],
-]
-const unsupported = 'I can answer questions about the score, top scorer, wickets, run rate, last completed over, previous cycle’s final over, or chase target.'
+const unsupported = 'I can answer questions about the recorded score, players, overs, innings, chase, and other match statistics.'
 const unavailable = 'The stored match data is insufficient to answer that question.'
+const sessionExpired = 'Start a new question to continue this match conversation.'
+const MAX_CONTEXT = 5
+const CONVERSATION_LIMIT = 512
+const CONVERSATION_TTL_MS = 20 * 60_000
+const MAX_ACTIVE = 16
+const MAX_FACT_CACHE = 256
+const DECLINED = 'ASK_QUESTION_REJECTED'
 
-async function overFacts(match, previousCycle) {
-  const cycle = previousCycle ? match.cycle - 1 : match.cycle
-  const ceiling = previousCycle ? match.cycleStartSeq : match.lastSeq + 1
-  if (cycle < 1 || !Number.isSafeInteger(ceiling)) return
-  const { balls } = await readBallsBefore(match.matchId, ceiling, 100)
-  const relevant = balls.filter((ball) => ball.cycle === cycle &&
-    (previousCycle || ball.innings === match.innings))
-  const last = previousCycle || match.status === 'completed'
-    ? relevant.at(-1)
-    : relevant.findLast((ball) => ball.isLegal && ball.scoreAfter.legalBalls % 6 === 0)
-  if (!last) return
-  const deliveries = relevant.filter((ball) =>
-    ball.innings === last.innings && ball.over === last.over && ball.seq <= last.seq)
-  if (deliveries[0]?.deliveryInOver !== 1 || deliveries.length !== last.deliveryInOver ||
-      deliveries.some((ball, index) => ball.seq !== deliveries[0].seq + index)) return
-  const runs = deliveries.reduce((total, ball) => total + ball.totalRuns, 0)
-  if (!Number.isSafeInteger(runs)) return
-  return { cycle, innings: last.innings, over: last.over, runs, seq: last.seq }
+const invalidQuestion = () => new HttpError(422, DECLINED, 'The question did not pass moderation.')
+const busy = () => new HttpError(503, 'ASK_BUSY', 'Ask the Match is temporarily busy. Try again shortly.')
+const response = (answer, status, extra) => ({ answer, status, ...extra })
+
+function sameSnapshot(a, b) {
+  return a.cycle === b.cycle && a.innings === b.innings && a.lastSeq === b.lastSeq
 }
 
-async function answerChoices(match, intent) {
-  const team = match.teams.find(({ id }) => id === match.battingTeam)
-  if (intent === 'score' && team) {
-    return [`${team.name} are ${match.runs}/${match.wickets} after ${formatOvers(match.legalBalls)} overs.`,
-      `The score is ${match.runs} runs for ${match.wickets} wickets in ${formatOvers(match.legalBalls)} overs for ${team.name}.`]
-  }
-  if (intent === 'wickets') {
-    return [`Wickets lost in this innings: ${match.wickets}.`, `This innings has ${match.wickets} wickets down.`]
-  }
-  if (intent === 'rate' && match.legalBalls) {
-    const rate = calculateRunRate(match.runs, match.legalBalls).toFixed(2)
-    return [`The run rate is ${rate} runs per over.`, `This innings is scoring at ${rate} runs per over.`]
-  }
-  if (intent === 'target' && match.target) {
-    return [`The chase target is ${match.target} runs.`, `The batting side needs ${match.target} runs in total to win.`]
-  }
-  if (intent === 'scorer' && team) {
-    const names = new Map(team.players.map(({ id, name }) => [id, name]))
-    const batters = match.playerStats.filter(({ playerId, batting }) =>
-      names.has(playerId) && (batting.runs > 0 || batting.balls > 0))
-    if (!batters.length) return
-    const runs = Math.max(...batters.map(({ batting }) => batting.runs))
-    const leaders = batters.filter(({ batting }) => batting.runs === runs)
-      .map(({ playerId }) => names.get(playerId)).sort()
-    return [`Top scorer${leaders.length > 1 ? 's' : ''}: ${leaders.join(', ')}, ${runs} runs.`,
-      `The innings-leading score is ${runs} runs, recorded by ${leaders.join(', ')}.`]
-  }
-  if (intent === 'last-over' || intent === 'previous-cycle-over') {
-    const over = await overFacts(match, intent === 'previous-cycle-over')
-    if (!over) return
-    const reference = `Cycle ${over.cycle}, innings ${over.innings}, over ${over.over}`
-    const runs = `${over.runs} run${over.runs === 1 ? '' : 's'}`
-    return [`${reference}: ${runs} through delivery ${over.seq}.`,
-      `${runs} came from ${reference.toLowerCase()}, ending at delivery ${over.seq}.`]
-  }
+function present(match, text, verified) {
+  const label = verified ? 'Verified match data' : 'Match data'
+  return `${label} (cycle ${match.cycle}, innings ${match.innings}, delivery ${match.lastSeq}): ${text}`
 }
 
-function atSnapshot(match, answer, fallback) {
-  const label = fallback ? 'Match data' : 'Verified match data'
-  return { answer: `${label} (cycle ${match.cycle}, innings ${match.innings}, delivery ${match.lastSeq}): ${answer}` }
-}
+export function createAskMatch({ ai, now = Date.now, deadlineMs = 9000 } = {}) {
+  const conversations = new Map()
+  const active = new Set()
+  const cache = new Map()
 
-export function createAskMatch({ ai } = {}) {
-  return async function ask(matchId, input) {
-    const question = input.toLowerCase().trim().replace(/\?$/, '').trim().replace(/\s+/g, ' ')
-    const intent = supported.find(([, pattern]) => pattern.test(question))?.[0]
+  async function collectFacts(match, operations, roster, signal) {
+    const stats = createAskStatistics(match, roster, signal)
+    const facts = []
+    for (const operation of operations) {
+      const key = JSON.stringify([match.matchId, match.cycle, match.innings, match.lastSeq, operation])
+      let fact = cache.get(key)
+      if (!fact) {
+        fact = await stats.read(operation)
+        if (fact) {
+          cache.set(key, fact)
+          if (cache.size > MAX_FACT_CACHE) cache.delete(cache.keys().next().value)
+        }
+      }
+      facts.push(fact)
+    }
+    return facts
+  }
+
+  function saveContext(id, scope, history, facts, operations) {
+    const playerIds = [...new Set(facts.flatMap((fact) => fact?.playerIds ?? []))]
+    const overs = facts.flatMap((fact) => fact?.over ? [fact.over] : [])
+    const playerScopes = [...new Set(operations.flatMap((operation, i) =>
+      facts[i]?.playerIds?.length && (facts[i].playerInnings || operation.innings)
+        ? [facts[i].playerInnings ?? operation.innings] : []))]
+    const playerMetrics = [...new Set(facts.flatMap((fact) => fact?.playerMetric ? [fact.playerMetric] : []))]
+    const entry = {
+      playerIds: playerIds.slice(0, 3),
+      ...(playerMetrics.length === 1 && { playerMetric: playerMetrics[0] }),
+      ...(playerScopes.length === 1 && { playerInnings: playerScopes[0] }),
+      ...(overs.length && { overs }),
+    }
+    conversations.delete(id)
+    conversations.set(id, { ...scope, history: [...history, entry].slice(-MAX_CONTEXT), expires: now() + CONVERSATION_TTL_MS })
+    if (conversations.size > CONVERSATION_LIMIT) conversations.delete(conversations.keys().next().value)
+  }
+
+  async function answer(matchId, input, { userId, conversationId }, signal) {
     const match = await getMatchById(matchId)
     if (!match) throw new HttpError(404, 'MATCH_NOT_FOUND', 'The requested match was not found.')
-    if (!intent) return { answer: unsupported }
+    const snapshot = { cycle: match.cycle, innings: match.innings, seq: match.lastSeq }
+    const scopedResponse = (message, status) => response(message, status, { snapshot })
+    const session = conversationId && conversations.get(conversationId)
+    if (conversationId && (!session || session.userId !== userId || session.matchId !== matchId ||
+        session.cycle !== match.cycle || session.expires <= now())) {
+      return scopedResponse(sessionExpired, 'reset')
+    }
 
-    const choices = await answerChoices(match, intent)
-    if (!choices) return { answer: unavailable }
-    const signal = AbortSignal.timeout(9_000)
-    // The anchored grammar only admits preset statistical questions. A moderation outage
-    // can safely return the local facts, but a confirmed rejection is final.
+    const roster = match.teams.flatMap((team) => team.players.map(({ id, name }) => ({ id, name })))
+    const history = session?.history ?? []
+    const parsed = localPlan(input, match, roster, history)
+    if (parsed.clarify) return scopedResponse(parsed.clarify, 'clarify')
+    let operations = parsed.operations
+
     let approved
-    try { approved = await ai?.moderateChat(question, { signal }) } catch { /* Local output remains available. */ }
-    if (approved === false) throw new HttpError(422, 'ASK_QUESTION_REJECTED', 'The question did not pass moderation.')
+    // During moderation outages, only local plans can return verified facts.
+    if (operations.length || ai?.planMatchQuestion) {
+      try { approved = await ai?.moderateChat(input, { signal }) }
+      catch (error) { if (error?.code === 'invalid_input') throw invalidQuestion() }
+    }
+    if (approved === false) throw invalidQuestion()
+    if (operations.length && approved !== true && !safeLocalFallback(input, [
+      ...roster.map(({ name }) => name), ...match.teams.map(({ name }) => name),
+    ])) return scopedResponse('Try a short question about recorded match statistics.', 'unavailable')
+    if (!operations.length && approved === true && !signal.aborted) {
+      try {
+        operations = await ai?.planMatchQuestion?.({
+          question: input, roster, context: history, innings: match.innings, maxOvers: match.maxOvers,
+        }, { signal }) ?? []
+      } catch { /* No local operation can resolve the question. */ }
+    }
 
+    const plan = askPlan.safeParse(operations)
+    if (!plan.success) return scopedResponse(unsupported, 'unsupported')
+    const people = new Set(roster.map(({ id }) => id))
+    if (plan.data.some((operation) => operation.playerIds?.some((id) => !people.has(id)) ||
+      (operation.kind === 'compare' && new Set(operation.playerIds).size !== 2) ||
+      (Number.isInteger(operation.over) && operation.over > match.maxOvers))) {
+      return scopedResponse(unsupported, 'unsupported')
+    }
+
+    // All operations read the same Match projection and a sequence-fenced hot/cold snapshot.
+    const requests = [...new Map(plan.data.map((operation) => [JSON.stringify(operation), operation])).values()]
+    const facts = await collectFacts(match, requests, roster, signal)
+    const allMissing = (results) => results.every((fact) => !fact)
+    function compose(results, alternate = false) {
+      const lines = results.map((fact, i) => (alternate ? fact?.lines.at(-1) : fact?.lines[0])
+        ?? `No verified ${requests[i].kind.replaceAll('-', ' ')} data for the requested scope.`)
+      const overs = results.filter((fact) => fact?.over)
+      if (overs.length === 2) {
+        const [a, b] = overs
+        const difference = a.totalRuns - b.totalRuns
+        const leader = difference > 0 ? a : b
+        lines.push(difference
+          ? `Innings ${leader.over.innings}, over ${leader.over.over} yielded ${Math.abs(difference)} more ${Math.abs(difference) === 1 ? 'run' : 'runs'}.`
+          : 'The two overs yielded the same runs.')
+      }
+      return lines.join(' ')
+    }
+    let alternatives = []
     let generated
-    if (approved === true && !signal.aborted) {
+    if (!allMissing(facts) && approved === true && !signal.aborted) {
+      alternatives = [...new Set([compose(facts), compose(facts, true)])]
       try {
         generated = await ai?.generate({
-          purpose: 'qa', facts: JSON.stringify(choices), question: intent,
-          answerChoices: choices, signal,
+          purpose: 'qa', facts: JSON.stringify(alternatives),
+          question: requests.map(({ kind }) => kind).join(', '), answerChoices: alternatives, signal,
         })
-      } catch { /* Verified facts are available without generation. */ }
+      } catch { /* Deterministic facts remain available. */ }
     }
 
     const latest = await getMatchById(matchId)
-    if (!latest) return { answer: unavailable }
-    if (latest.lastSeq !== match.lastSeq || latest.cycle !== match.cycle || latest.innings !== match.innings) {
-      const fresh = await answerChoices(latest, intent)
-      return fresh ? atSnapshot(latest, fresh[0], true) : { answer: unavailable }
+    if (!latest || latest.cycle !== match.cycle) return scopedResponse(sessionExpired, 'reset')
+    const fresh = sameSnapshot(match, latest)
+    const results = fresh ? facts : await collectFacts(latest, requests, roster, signal)
+    if (allMissing(results)) return scopedResponse(unavailable, 'unavailable')
+
+    const id = conversationId ?? randomUUID()
+    saveContext(id, { userId, matchId, cycle: latest.cycle, innings: latest.innings }, history, results, requests)
+    const verified = fresh && generated?.source === 'ai' && alternatives.includes(generated.text)
+    return response(present(latest, verified ? generated.text : compose(results), verified),
+      verified ? 'verified' : 'fallback', {
+        conversationId: id,
+        snapshot: { cycle: latest.cycle, innings: latest.innings, seq: latest.lastSeq },
+      })
+  }
+
+  return async function ask(matchId, input, options = {}) {
+    if (refusedQuestion(input)) return response(unsupported, 'unsupported')
+    if (containsSensitiveAiInput(input) || ai?.containsSensitiveInput?.(input)) throw invalidQuestion()
+    const key = JSON.stringify([options.userId, matchId])
+    if (active.size >= MAX_ACTIVE || active.has(key)) throw busy()
+    active.add(key)
+    try {
+      return await answer(matchId, input, options, AbortSignal.timeout(deadlineMs))
+    } finally {
+      active.delete(key)
     }
-    const verified = generated?.source === 'ai' && choices.includes(generated.text)
-    return atSnapshot(match, verified ? generated.text : choices[0], !verified)
   }
 }

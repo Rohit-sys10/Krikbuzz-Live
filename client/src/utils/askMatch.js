@@ -1,5 +1,8 @@
-﻿export function describeAskAnswer(answer, cycle) {
+export function describeAskAnswer(answer, cycle, status) {
   if (typeof answer !== 'string' || !answer.trim()) throw new Error('Missing match answer')
+  if (status === 'clarify') return { label: 'Please clarify', text: answer }
+  if (status === 'unavailable') return { label: 'Match answer unavailable', text: answer }
+  if (status === 'reset') return { label: 'Start a new question', text: answer }
   const snapshot = /^(Verified match data|Match data) \(cycle (\d+), innings \d+, delivery \d+\):/.exec(answer)
   if (snapshot) {
     if (Number(snapshot[2]) !== cycle) {

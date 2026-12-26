@@ -1,8 +1,9 @@
 import { api } from './api.js'
 
-export async function askMatch(matchId, question, { signal } = {}) {
-  const { data } = await api.post(`/matches/${encodeURIComponent(matchId)}/ask`, { question }, { signal })
-  return data.answer
+export async function askMatch(matchId, question, { signal, conversationId, withMetadata = false } = {}) {
+  const body = { question, ...(conversationId && { conversationId }) }
+  const { data } = await api.post(`/matches/${encodeURIComponent(matchId)}/ask`, body, { signal })
+  return withMetadata ? data : data.answer
 }
 
 export function buildMatchWebSocketUrl(

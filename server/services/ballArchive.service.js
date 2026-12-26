@@ -189,7 +189,11 @@ function readInSnapshot(work) {
 
 // Version-one chunks can enclose gaps filled by later chunks. Query every intersecting
 // interval that could contribute to this page, including earlier overlapping chunks.
-async function readRange(matchId, lower, upper, { limit, descending = false } = {}) {
+async function readRange(matchId, lower, upper, { limit, descending = false, signal } = {}) {
+  function bounded(query) {
+    signal?.throwIfAborted()
+    return signal ? query.maxTimeMS(2500) : query
+  }
   const direction = descending ? -1 : 1
   return readInSnapshot(async (session) => {
     const records = new Map()
@@ -198,10 +202,14 @@ async function readRange(matchId, lower, upper, { limit, descending = false } = 
     }
     const live = Ball.find({ matchId, seq: { $gt: lower, $lte: upper } })
       .sort({ seq: direction }).session(session).lean()
+    bounded(live)
     if (limit) live.limit(limit)
     const liveCursor = live.cursor({ batchSize: 100 })
     try {
-      for await (const ball of liveCursor) merge(ball)
+      for await (const ball of liveCursor) {
+        signal?.throwIfAborted()
+        merge(ball)
+      }
     } finally {
       await liveCursor.close()
     }
@@ -209,14 +217,15 @@ async function readRange(matchId, lower, upper, { limit, descending = false } = 
     const orderKey = descending ? 'lastSeq' : 'firstSeq'
     const sortRecords = () => [...records.values()].sort((a, b) => direction * (a.seq - b.seq))
     // Iterate metadata first. Fetch only intersecting payloads that can improve the page.
-    const metadata = BallArchive.find({ matchId, firstSeq: { $lte: upper }, lastSeq: { $gt: lower } })
+    const metadata = bounded(BallArchive.find({ matchId, firstSeq: { $lte: upper }, lastSeq: { $gt: lower } })
       .select({ [orderKey]: 1 }).sort({ [orderKey]: direction, _id: direction })
-      .session(session).lean().cursor({ batchSize: 64 })
+      .session(session).lean()).cursor({ batchSize: 64 })
     try {
       for await (const archive of metadata) {
+        signal?.throwIfAborted()
         if (limit && records.size >= limit &&
             direction * (archive[orderKey] - sortRecords()[limit - 1].seq) > 0) break
-        const payload = await BallArchive.findById(archive._id).session(session).lean()
+        const payload = await bounded(BallArchive.findById(archive._id).session(session).lean())
         if (!payload) throw new Error('Archive disappeared within a replay snapshot.')
         for (const ball of await decodeBallArchive(payload)) merge(ball)
         if (limit && records.size > limit) {
@@ -226,6 +235,7 @@ async function readRange(matchId, lower, upper, { limit, descending = false } = 
     } finally {
       await metadata.close()
     }
+    signal?.throwIfAborted()
     const result = sortRecords()
     return limit ? result.slice(0, limit) : result
   })
@@ -245,8 +255,8 @@ export function readArchivedAndLiveBallsAfterPage(matchId, since, limit = 500, m
   return readRange(matchId, since, maxSeq, { limit })
 }
 
-export async function readBallsBefore(matchId, before, limit = 60) {
-  const descending = await readRange(matchId, 0, before - 1, { limit: limit + 1, descending: true })
+export async function readBallsBefore(matchId, before, limit = 60, { signal } = {}) {
+  const descending = await readRange(matchId, 0, before - 1, { limit: limit + 1, descending: true, signal })
   return {
     balls: descending.slice(0, limit).reverse(),
     hasMore: descending.length > limit,
