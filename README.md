@@ -463,9 +463,10 @@ resolved references are retained in process memory.
 
 ### Module 6.4 isolated benchmark
 
-From `server/`, run `node scripts/module6-benchmark.js`. The harness creates its own MongoDB
-replica set, binds an ephemeral loopback port and injects a mock Gemini fetch. It uses synthetic
-records and makes zero real-provider calls.
+From `server/`, run `node --import ./tests/setup.js scripts/module6-benchmark.js` to reproduce the
+storage fixture on a disposable replica set. The realtime and commentary figures below are
+historical Module 6.4 results. Use `npm run test:ws-load` for the current loopback measurement
+and the backend integration suite for mocked provider failure coverage.
 
 - **Realtime:** 50 clients, 10 completed reconnects, 30 replayed deliveries and 570 live latency
   samples over 12 observed sequences. Publish-to-receive p95 was 9 ms and max was 10 ms. Maximum
@@ -492,6 +493,30 @@ hot deliveries for the 15-minute archive scan and cycle boundary, 10 predictions
 assumed 512 MiB cap that leaves about 369 MiB of headroom. The actual deadline, storage cap,
 starting usage, fan activity and deployment index growth determine production headroom. The
 benchmark used template-heavy stored data and loopback transport.
+
+Module 7.4.3 reran the fixture. For 742 deliveries, total logical BSON plus indexes was
+508,222 bytes before archival and 180,498 bytes afterward. The 718 archived deliveries used
+42,659 bytes including archive indexes, and the largest archive document was 2,730 bytes.
+For a shared-cluster illustration, assume 30 days, continuous production, local simulation
+two hours daily, 2.5-second deliveries, 24-hour hot retention in both databases, and a small
+archive backlog. At 521 bytes per hot ball, 59.4 bytes per archived ball, 180,000 combined
+predictions and 4,200 chat messages, the estimate is roughly 160 MB with archival or 660 MB
+with the same balls kept hot. Add existing usage and reserve headroom for users, match records,
+index growth, longer commentary, and archival lag. The ball measurements include template-heavy
+commentary. These are synthetic logical sizes, and Atlas allocation and real traffic will vary.
+
+### Production availability
+
+The deployed API reports `503 BACKEND_UNAVAILABLE` when MongoDB is disconnected or the backend is
+draining shutdown. The readiness check reflects driver connection state and does not probe Atlas
+on every request. The simulator resumes persisted state after startup, including a confirmed
+manual pause. The per-match write queue rejects overload at 256 admitted operations for one match.
+Render Free web services spin down after 15 minutes without inbound traffic and can take about
+a minute to wake. Background simulation alone does not keep the instance available. Use an
+always-on instance for an always-live demo and keep one simulator owner during deploys. A rolling
+deploy can overlap old and new processes, and the process-local queue cannot coordinate them.
+
+[Render Free web services](https://render.com/docs/free) and [Render deploys](https://render.com/docs/deploys)
 
 ## Testing and build checks
 

@@ -6,6 +6,15 @@ import { User } from '../models/User.js'
 
 const app = createApp()
 
+it('reports dependency outages without dispatching database-backed requests and recovers', async () => {
+  let ready = false
+  const app = createApp({ isReady: () => ready })
+  await request(app).get('/api/health').expect(503)
+  await request(app).get('/api/matches').expect(503)
+  ready = true
+  await request(app).get('/api/health').expect(200, { status: 'ok' })
+})
+
 describe('API foundation', () => {
   it('GET /api/health returns exactly { status: "ok" }', async () => {
     const res = await request(app).get('/api/health')

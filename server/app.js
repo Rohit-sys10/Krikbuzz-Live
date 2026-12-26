@@ -8,7 +8,7 @@ import { createAskMatchRouter } from './routes/askMatch.routes.js'
 import { errorHandler, notFound } from './middleware/error.js'
 import { authenticate, authorize } from './middleware/auth.js'
 
-export function createApp({ moderateChat, commentaryStatus, ai } = {}) {
+export function createApp({ moderateChat, commentaryStatus, ai, isReady = () => true } = {}) {
   const app = express()
 
   app.disable('x-powered-by')
@@ -22,6 +22,12 @@ export function createApp({ moderateChat, commentaryStatus, ai } = {}) {
       maxAge: 600,
     }),
   )
+  app.use('/api', (_req, res, next) => {
+    if (isReady()) return next()
+    return res.status(503).json({
+      error: { code: 'BACKEND_UNAVAILABLE', message: 'The match service is temporarily unavailable.' },
+    })
+  })
   app.use(express.json({ limit: '10kb' }))
 
   if (commentaryStatus) {

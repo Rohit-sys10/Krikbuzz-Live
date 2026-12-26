@@ -9,6 +9,7 @@ import { getApiErrorMessage } from '../utils/format.js'
 
 const INITIAL_RETRY_DELAY_MS = 500
 const MAX_RETRY_DELAY_MS = 15_000
+const SOCKET_SYNC_TIMEOUT_MS = 15_000
 const VIEWER_ID = globalThis.crypto?.randomUUID?.() ??
   `viewer-${Date.now()}-${Math.random().toString(36).slice(2)}`
 
@@ -23,12 +24,19 @@ export function useMatchSync() {
     let disposed = false
     let reconnectTimer = null
     let currentConnection = null
+    let socketSyncTimer = null
     let retryAttempts = 0
     let bootstrapController = null
 
     function closeConnection(reason) {
+      clearSocketSyncTimer()
       currentConnection?.close(1000, reason)
       currentConnection = null
+    }
+
+    function clearSocketSyncTimer() {
+      if (socketSyncTimer !== null) clearTimeout(socketSyncTimer)
+      socketSyncTimer = null
     }
 
     function clearReconnect() {
@@ -137,6 +145,11 @@ export function useMatchSync() {
         return
       }
 
+      socketSyncTimer = setTimeout(() => {
+        closeConnection('Match synchronization timed out')
+        useMatchStore.getState().syncFailed('The live connection did not finish synchronizing.')
+        scheduleReconnect()
+      }, SOCKET_SYNC_TIMEOUT_MS)
       currentConnection = createMatchWebSocket({
         url,
         onOpen: () => {
@@ -144,6 +157,7 @@ export function useMatchSync() {
         },
         onSync: (event) => {
           if (disposed || event.matchId !== activeMatchId) return
+          clearSocketSyncTimer()
           const store = useMatchStore.getState()
           store.advanceLastAppliedSeq(event.seq)
           store.syncPredictionWindow(activeMatchId, event.predictionWindow)
@@ -196,6 +210,7 @@ export function useMatchSync() {
         },
         onClose: (event) => {
           if (signal.aborted) return
+          clearSocketSyncTimer()
           if (!globalThis.navigator?.onLine) {
             useMatchStore.getState().setOffline()
             return
@@ -209,6 +224,7 @@ export function useMatchSync() {
         },
         onError: () => {
           if (!disposed) {
+            clearSocketSyncTimer()
             useMatchStore.getState().syncFailed('The live connection could not be established.')
             scheduleReconnect()
           }

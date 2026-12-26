@@ -1,5 +1,7 @@
 import { errorDiagnostic } from './utils/errorDiagnostic.js'
 import http from 'node:http'
+import { once } from 'node:events'
+import mongoose from 'mongoose'
 import { createApp } from './app.js'
 import { env } from './config/env.js'
 import { readAiConfig } from './config/ai.js'
@@ -20,23 +22,30 @@ const ai = createAiService(readAiConfig(process.env), {
 const commentary = createCommentaryWorker({
   ai, enabled: env.ballCommentaryEnabled, intervalMs: env.simulatorIntervalMs,
 })
-const app = createApp({ ai, moderateChat: ai.moderateChat, commentaryStatus: commentary.status })
+let closing = false
+let initialized = false
+const startupController = new AbortController()
+const isReady = () => initialized && !closing && mongoose.connection.readyState === 1
+const app = createApp({ ai, moderateChat: ai.moderateChat, commentaryStatus: commentary.status, isReady })
 
 // HTTP and the native WebSocket transport share the same listening server.
 export const server = http.createServer(app)
-export const webSocketTransport = createWebSocketServer(server)
+export const webSocketTransport = createWebSocketServer(server, { isReady })
 
 let database = null
-let closing = false
 let archiveService = null
+let startupStage = 'database connection'
 
 async function start() {
   database = await connectDatabase()
   if (closing) return
+  startupStage = 'transaction support'
   await assertTransactionSupport()
   if (closing) return
+  startupStage = 'demo match initialization'
   const demo = await initializeDemoMatch()
   if (closing) return
+  startupStage = 'prediction recovery'
   const recoveredPredictions = await recoverPendingPredictionSettlements()
   if (closing) return
   if (recoveredPredictions.settledCount > 0 || recoveredPredictions.voidedCount > 0) {
@@ -44,6 +53,13 @@ async function start() {
       `[predictions] Recovered ${recoveredPredictions.settledCount} settlements and voided ${recoveredPredictions.voidedCount} incomplete predictions.`,
     )
   }
+  const listenOptions = { port: env.port, ...(env.isProduction && { host: '0.0.0.0' }) }
+  startupStage = 'HTTP listen'
+  const listening = once(server, 'listening', { signal: startupController.signal })
+  server.listen(listenOptions)
+  await listening
+  if (closing) return
+  startupStage = 'worker startup'
   archiveService = startBallArchiveService()
   commentary.start()
   if (simulator.start({ restoreManualPause: demo.simulatorManuallyPaused })) {
@@ -56,15 +72,14 @@ async function start() {
     console.log(`[archive] Completed-cycle ball archival enabled (${env.ballRetentionHours} hour retention).`)
   }
 
-  const listenOptions = { port: env.port, ...(env.isProduction && { host: '0.0.0.0' }) }
-  server.listen(listenOptions, () => {
-    console.log(`[server] Krikbuzz Live API listening on port ${env.port} (${env.nodeEnv}).`)
-  })
+  initialized = true
+  console.log(`[server] Krikbuzz Live API listening on port ${env.port} (${env.nodeEnv}).`)
 }
 
 async function shutdown(signal, exitCode = 0) {
   if (closing) return
   closing = true
+  startupController.abort()
   console.log(`[server] ${signal} received. Shutting down gracefully.`)
 
   const forceExit = setTimeout(() => {
@@ -85,7 +100,7 @@ async function shutdown(signal, exitCode = 0) {
   const completed = await Promise.allSettled([
     stoppingSimulator, stoppingCommentary, stoppingArchive, closingSockets, closingHttp, startup,
   ])
-  if (completed.some(({ status }) => status === 'rejected')) exitCode = 1
+  if (completed.some(({ status, reason }) => status === 'rejected' && reason?.code !== 'ABORT_ERR')) exitCode = 1
 
   try {
     await database?.close()
@@ -100,7 +115,7 @@ async function shutdown(signal, exitCode = 0) {
 
 function startFailed(error) {
   if (closing) return
-  console.error('[server] Failed to start.', errorDiagnostic(error))
+  console.error(`[server] Startup failed during ${startupStage}.`, errorDiagnostic(error))
   void shutdown('Startup failure', 1)
 }
 

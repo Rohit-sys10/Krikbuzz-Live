@@ -72,6 +72,7 @@ function parseConnectionUrl(requestUrl) {
 
 export function createWebSocketServer(httpServer, {
   allowedOrigins = env.clientUrls,
+  isReady = () => true,
   matchLookup = (matchId) => Match.findOne({ matchId }).lean(),
   heartbeatIntervalMs = 30_000,
   backpressureBytes = 64 * 1024,
@@ -231,6 +232,11 @@ export function createWebSocketServer(httpServer, {
     }
 
     try {
+      if (!isReady()) {
+        socket.write('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n')
+        socket.destroy()
+        return
+      }
       const match = await matchLookup(parsed.matchId)
       if (!match) {
         socket.write('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n')

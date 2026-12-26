@@ -8,6 +8,7 @@ import { Match } from '../../models/Match.js'
 import { Prediction } from '../../models/Prediction.js'
 import { User } from '../../models/User.js'
 import { submitPrediction } from '../../services/prediction.service.js'
+import { serializeMatchWrite } from '../../services/matchWrite.js'
 import {
   archiveEligibleBatch,
   decodeBallArchive,
@@ -28,6 +29,39 @@ import {
 import { clearDatabase, startTestDatabase } from '../helpers/testDb.js'
 
 let testDb
+
+it('keeps a committed delivery successful if session cleanup reports an error', async () => {
+  await initializeDemoMatch()
+  const start = mongoose.startSession.bind(mongoose)
+  vi.spyOn(mongoose, 'startSession').mockImplementationOnce(async () => {
+    const session = await start()
+    const end = session.endSession.bind(session)
+    vi.spyOn(session, 'endSession').mockImplementationOnce(async () => {
+      await end()
+      throw new Error('Synthetic cleanup failure with private details')
+    })
+    return session
+  })
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  expect((await processDelivery('demo', { batRuns: 1 })).event.seq).toBe(1)
+  expect((await processDelivery('demo', { batRuns: 0 })).event.seq).toBe(2)
+  expect(warn.mock.calls.flat().join(' ')).not.toContain('private details')
+})
+
+it('bounds match write backlog and releases capacity after a network failure', async () => {
+  let interrupt
+  const blocked = new Promise((_, reject) => { interrupt = reject })
+  const accepted = Promise.allSettled([
+    serializeMatchWrite('demo', () => blocked),
+    ...Array.from({ length: 255 }, () => serializeMatchWrite('demo', () => 'next')),
+  ])
+  await expect(serializeMatchWrite('demo', () => 'overflow'))
+    .rejects.toMatchObject({ status: 503, code: 'MATCH_WRITE_BUSY' })
+  interrupt(new mongoose.mongo.MongoNetworkError('synthetic outage'))
+  const results = await accepted
+  expect(results.filter(({ status }) => status === 'fulfilled')).toHaveLength(255)
+  await expect(serializeMatchWrite('demo', () => 'recovered')).resolves.toBe('recovered')
+})
 
 beforeAll(async () => {
   testDb = await startTestDatabase({ transactionSupport: true })

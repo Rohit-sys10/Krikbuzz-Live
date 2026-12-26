@@ -33,6 +33,7 @@ vi.mock('../src/services/matchWebSocket.js', () => ({
 
 afterEach(() => {
   fixture.cleanup?.()
+  useMatchStore.setState(useMatchStore.getInitialState())
   vi.useRealTimers()
   vi.unstubAllGlobals()
   vi.clearAllMocks()
@@ -47,6 +48,26 @@ it('opens live scoring even when viewer registration fails', async () => {
   await vi.advanceTimersByTimeAsync(0)
   expect(registerMatchViewer).toHaveBeenCalledOnce()
   expect(createMatchWebSocket).toHaveBeenCalledOnce()
+})
+
+it.each([502, 503, 504])('keeps the last snapshot through HTTP %s and a stalled WebSocket sync', async (status) => {
+  vi.useFakeTimers()
+  vi.stubGlobal('navigator', { onLine: true })
+  const current = { matchId: 'demo', cycle: 1, lastSeq: 20 }
+  useMatchStore.getState().applySnapshot(current)
+  fetchMatches.mockRejectedValueOnce({ response: { status } }).mockResolvedValue([current])
+  useMatchSync()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(useMatchStore.getState().currentMatch).toEqual(current)
+  expect(createMatchWebSocket).not.toHaveBeenCalled()
+  await vi.advanceTimersByTimeAsync(1000)
+  const first = createMatchWebSocket.mock.results[0].value
+  await vi.advanceTimersByTimeAsync(16_000)
+  expect(first.close).toHaveBeenCalledWith(1000, 'Match synchronization timed out')
+  expect(createMatchWebSocket).toHaveBeenCalledTimes(2)
+  createMatchWebSocket.mock.calls[1][0].onSync({ matchId: 'demo', seq: 20 })
+  await vi.advanceTimersByTimeAsync(30_000)
+  expect(createMatchWebSocket).toHaveBeenCalledTimes(2)
 })
 
 it('ignores superseded bootstrap responses and cancels retries on reconnect and offline', async () => {

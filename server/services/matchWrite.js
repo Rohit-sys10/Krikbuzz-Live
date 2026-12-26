@@ -1,17 +1,29 @@
 import mongoose from 'mongoose'
+import { errorDiagnostic } from '../utils/errorDiagnostic.js'
+import { HttpError } from '../utils/HttpError.js'
 
 const MAX_TRANSACTION_ATTEMPTS = 8
 const MAX_COMMIT_ATTEMPTS = 5
+const MAX_PENDING_MATCH_WRITES = 256
 
 const matchWrites = new Map()
 
 // Keep commit and its post-commit publication ordered for each match.
 export function serializeMatchWrite(matchId, write) {
-  const result = (matchWrites.get(matchId) ?? Promise.resolve()).then(write)
-  const tail = result.then(() => undefined, () => undefined)
-  matchWrites.set(matchId, tail)
-  void tail.then(() => {
-    if (matchWrites.get(matchId) === tail) matchWrites.delete(matchId)
+  let queue = matchWrites.get(matchId)
+  if (!queue) {
+    queue = { tail: Promise.resolve(), pending: 0 }
+    matchWrites.set(matchId, queue)
+  }
+  if (queue.pending >= MAX_PENDING_MATCH_WRITES) {
+    return Promise.reject(new HttpError(503, 'MATCH_WRITE_BUSY', 'The match is busy. Please try again shortly.'))
+  }
+  queue.pending += 1
+  const result = queue.tail.then(write)
+  queue.tail = result.then(() => undefined, () => undefined)
+  void queue.tail.then(() => {
+    queue.pending -= 1
+    if (queue.pending === 0) matchWrites.delete(matchId)
   })
   return result
 }
@@ -55,10 +67,12 @@ export async function runMatchTransaction(work, { resolveUnknownCommit, shouldRe
   for (let attempt = 1; attempt <= MAX_TRANSACTION_ATTEMPTS; attempt += 1) {
     const session = await mongoose.startSession()
     let result
+    let committed = false
     try {
       session.startTransaction(transactionOptions)
       result = await work(session)
       await commitWithRetry(session)
+      committed = true
       return result
     } catch (error) {
       finalError = error
@@ -88,7 +102,12 @@ export async function runMatchTransaction(work, { resolveUnknownCommit, shouldRe
         throw error
       }
     } finally {
-      await session.endSession()
+      try {
+        await session.endSession()
+      } catch (error) {
+        if (!committed && !unknownCommit) throw error
+        console.warn('[database] Session cleanup failed after commit was attempted.', errorDiagnostic(error))
+      }
     }
     await pause(Math.min(attempt * 15, 100))
   }
