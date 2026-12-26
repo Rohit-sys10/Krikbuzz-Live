@@ -489,16 +489,22 @@ palette tokens are used; `line` is a derived border tint between `surface` and `
   and presentation labels).
 - Frontend verification: `npm run build`, plus the Module 2.5 browser smoke at 1440px desktop and
   390px mobile for paired card alignment, horizontal overflow, expandable commentary and simulator
-  controls. The client package has no configured lint or test script.
+  controls. The client runs Vitest via `npm test`. Neither package defines lint or type-check scripts.
 
 ## 9. Deployment notes
 
 - **Client**: static Vite build (`client/dist`). Set `VITE_API_BASE_URL` to the deployed API URL
-  including `/api`, and add the client origin to the server's `CLIENT_URL`.
+  including `/api`, and add the client origin to the server's `CLIENT_URL`. The frontend connects
+  directly to the backend WebSocket at `/ws` over WSS. The Vercel project root is `client`; its
+  `vercel.json` serves the SPA for direct navigation. The build fixes React's runtime to production
+  and defers the protected dashboard chunk until authentication.
 - **Server**: any Node host. Set `NODE_ENV=production`, `MONGODB_URI` (Atlas, with network access
   for the host, configured as a replica set or sharded cluster for transactions), a 32+ character
   `JWT_SECRET`, `JWT_EXPIRES_IN` and `CLIENT_URL`. Respect the
-  platform `PORT`. `mongodb-memory-server` is never used in production (the server fails fast).
+  platform `PORT`, with production binding to `0.0.0.0`. Install with `npm ci --omit=dev` and start
+  with `npm start`. The isolated MongoDB dependency is development-only. On shutdown the server
+  stops scheduling simulator and AI/archive work before draining HTTP and WebSocket connections.
+  See the README for build, health check and provisioning commands.
 - Create the competition administrator against the production database with
   `npm run create-admin` and `ADMIN_*` variables.
 - Atlas should restrict access via IP allowlist/database user with least privilege; TLS is
@@ -508,9 +514,9 @@ palette tokens are used; `line` is a derived border tint between `surface` and `
 
 | Decision                                                   | Why                                                                                 |
 | ---------------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| Separate `app.js` and `server.js`, export `http.Server`    | Testable app without ports; WebSocket server can attach to the same server later     |
+| Separate `app.js` and `server.js`, export `http.Server`    | Testable app without ports; Native WebSocket transport shares the HTTP server     |
 | Hand-rolled `authenticate`/`authorize` middleware          | Minimal, explicit, easy to explain; avoids auth frameworks not requested             |
-| JWT in `localStorage`                                      | Simple across the Vite SPA and separate API during foundation phase; documented risk |
+| JWT in tab-local `sessionStorage`                                      | Isolates concurrent fan/admin tabs; tokens are readable by scripts in the tab |
 | Zod schemas in `validators/` + shared body/params/query validation | Server-authoritative validation with field errors the UI already understands |
 | Dev in-memory MongoDB fallback                             | Keeps the foundation runnable without Atlas credentials; production fails closed     |
 | One app-level match store and synchronizer | Keeps dashboard, auth snapshot and `/matches/:matchId` navigation on one authoritative API state |

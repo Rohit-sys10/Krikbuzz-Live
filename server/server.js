@@ -22,8 +22,7 @@ const commentary = createCommentaryWorker({
 })
 const app = createApp({ ai, moderateChat: ai.moderateChat, commentaryStatus: commentary.status })
 
-// The HTTP server is created separately from Express so the future WebSocket
-// server (/ws?matchId=demo&since=sequence) can attach to this same instance.
+// HTTP and the native WebSocket transport share the same listening server.
 export const server = http.createServer(app)
 export const webSocketTransport = createWebSocketServer(server)
 
@@ -33,9 +32,13 @@ let archiveService = null
 
 async function start() {
   database = await connectDatabase()
+  if (closing) return
   await assertTransactionSupport()
+  if (closing) return
   await initializeDemoMatch()
+  if (closing) return
   const recoveredPredictions = await recoverPendingPredictionSettlements()
+  if (closing) return
   if (recoveredPredictions.settledCount > 0 || recoveredPredictions.voidedCount > 0) {
     console.log(
       `[predictions] Recovered ${recoveredPredictions.settledCount} settlements and voided ${recoveredPredictions.voidedCount} incomplete predictions.`,
@@ -53,13 +56,13 @@ async function start() {
     console.log(`[archive] Completed-cycle ball archival enabled (${env.ballRetentionHours} hour retention).`)
   }
 
-  server.listen(env.port, () => {
-    console.log(`[server] Krikbuzz Live API listening on http://localhost:${env.port} (${env.nodeEnv})`)
-    console.log(`[server] Health check: http://localhost:${env.port}/api/health`)
+  const listenOptions = { port: env.port, ...(env.isProduction && { host: '0.0.0.0' }) }
+  server.listen(listenOptions, () => {
+    console.log(`[server] Krikbuzz Live API listening on port ${env.port} (${env.nodeEnv}).`)
   })
 }
 
-async function shutdown(signal) {
+async function shutdown(signal, exitCode = 0) {
   if (closing) return
   closing = true
   console.log(`[server] ${signal} received. Shutting down gracefully.`)
@@ -70,29 +73,40 @@ async function shutdown(signal) {
   }, 10_000)
   forceExit.unref()
 
+  // Stop scheduling work before draining requests or waiting for socket close handshakes.
+  const stoppingSimulator = simulator.stop()
   const stoppingCommentary = commentary.stop()
-  await webSocketTransport.close()
-  await new Promise((resolve) => {
+  const stoppingArchive = archiveService?.stop()
+  const closingSockets = webSocketTransport.close()
+  const closingHttp = new Promise((resolve) => {
     server.close(resolve)
     server.closeIdleConnections?.()
   })
+  const completed = await Promise.allSettled([
+    stoppingSimulator, stoppingCommentary, stoppingArchive, closingSockets, closingHttp, startup,
+  ])
+  if (completed.some(({ status }) => status === 'rejected')) exitCode = 1
 
-  await simulator.stop()
-  await archiveService?.stop()
-  await stoppingCommentary
-
-  if (database) {
-    await database.close()
+  try {
+    await database?.close()
+  } catch (error) {
+    console.error('[server] Database shutdown failed.', errorDiagnostic(error))
+    exitCode = 1
   }
 
   clearTimeout(forceExit)
-  process.exit(0)
+  process.exit(exitCode)
+}
+
+function startFailed(error) {
+  if (closing) return
+  console.error('[server] Failed to start.', errorDiagnostic(error))
+  void shutdown('Startup failure', 1)
 }
 
 process.on('SIGINT', () => shutdown('SIGINT'))
 process.on('SIGTERM', () => shutdown('SIGTERM'))
+server.once('error', startFailed)
 
-start().catch((error) => {
-  console.error('[server] Failed to start.', errorDiagnostic(error))
-  process.exit(1)
-})
+const startup = start()
+void startup.catch(startFailed)

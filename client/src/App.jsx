@@ -1,11 +1,14 @@
-import { useEffect } from 'react'
+import { lazy, Suspense, useEffect } from 'react'
 import { Navigate, Route, Routes } from 'react-router-dom'
 import { ProtectedRoute } from './components/ProtectedRoute.jsx'
 import { useMatchSync } from './hooks/useMatchSync.js'
 import { AuthPage } from './pages/AuthPage.jsx'
-import { DashboardPage } from './pages/DashboardPage.jsx'
 import { MatchRouteRedirect } from './pages/MatchRouteRedirect.jsx'
 import { useAuthStore } from './stores/authStore.js'
+
+const DashboardPage = lazy(() =>
+  import('./pages/DashboardPage.jsx').then(({ DashboardPage }) => ({ default: DashboardPage })),
+)
 
 export default function App() {
   const restoreSession = useAuthStore((state) => state.restoreSession)
@@ -27,7 +30,9 @@ export default function App() {
         path="/dashboard"
         element={
           <ProtectedRoute>
-            <DashboardPage />
+            <Suspense fallback={<p className="p-5 text-sm text-muted" role="status">Loading dashboard...</p>}>
+              <DashboardPage />
+            </Suspense>
           </ProtectedRoute>
         }
       />

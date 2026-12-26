@@ -113,7 +113,7 @@ Open `http://localhost:5173` and create a fan account at `/signup` to use the pr
 dashboard. `/dashboard` is the canonical match centre; `/matches/demo` redirects there.
 Administrators can sign in at `/admin/login` and use the dashboard's one-delivery control.
 In development, administrators can also pause or resume the automatic simulator.
-Vite proxies `/api` to `http://localhost:5000`, so no CORS setup is needed in development.
+Vite proxies `/api` and upgrades `/ws` to `http://localhost:5000`, so no CORS setup is needed in development.
 Browser authentication is tab-local: refreshing a tab restores only that tab's
 `sessionStorage` JWT/user pair. Logging out or receiving a 401 in one tab does not
 modify another same-origin tab's session.
@@ -537,6 +537,38 @@ marker or reconnect; no per-ball polling is used. Failed requests retain the las
 explicit reconnecting/stale message and retry action; no static score fallback is used.
 `/matches/:matchId` redirects to the protected `/dashboard` route. Admin-triggered and automatic
 deliveries share the server processing path.
+
+## Production deployment
+
+**Railway backend** with service root `server` and one replica:
+
+- Install with `npm ci --omit=dev`. Start with `npm start`. Use Node.js 20.19 or newer.
+- Set `NODE_ENV=production`, `MONGODB_URI` for a transaction-capable MongoDB deployment,
+  `JWT_SECRET` (32 or more characters), and `CLIENT_URL` to the exact HTTPS frontend origin.
+  Railway provides `PORT`. The server listens on `0.0.0.0` in production. Configure the
+  health check at `/api/health`.
+- Provision an admin separately with `npm run create-admin` and `ADMIN_NAME`, `ADMIN_EMAIL`,
+  and `ADMIN_PASSWORD` against the intended MongoDB database.
+- For chat, set `OPENAI_MODERATION_API_KEY`, `OPENAI_MODERATION_MODEL`, `OPENAI_MODERATION_RPM`,
+  and `OPENAI_MODERATION_RPD`, or configure the supported moderation fallback. For generation,
+  set `GEMINI_API_KEY`, `GEMINI_MODEL`, `GEMINI_RPM` and `GEMINI_RPD`, with optional matching
+  `GROQ_*` settings. Opt into AI commentary with `AI_BALL_COMMENTARY_ENABLED=true` and verified
+  `GEMINI_TPM` or `GROQ_TPM` capacity. See `.env.example` for the remaining optional caps.
+- Enable `BALL_ARCHIVE_ENABLED` only after verifying database capacity and retention needs.
+  The simulator runs continuously in production.
+
+**Vercel frontend** with project root `client` and the Vite preset:
+
+- Install with `npm ci`, build with `npm run build`, publish `dist`.
+- Set `VITE_API_BASE_URL=https://<backend-host>/api` before the build. Browser WebSocket connections
+  use `wss://<backend-host>/ws` directly. The Vite development proxy is local only.
+- `client/vercel.json` provides the SPA fallback for direct navigation and reloads. For another
+  static host, configure the equivalent fallback and keep static asset requests routed to their files.
+- The build uses React's production runtime even when the local root `.env` sets the backend to
+  development. The dashboard chunk loads after authentication.
+
+[Railway public networking](https://docs.railway.com/networking/public-networking) and
+[Vercel SPA rewrites](https://vercel.com/docs/frameworks/frontend/vite)
 
 ## Authentication storage trade-off
 
