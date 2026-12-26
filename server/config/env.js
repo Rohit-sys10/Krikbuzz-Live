@@ -98,7 +98,7 @@ export function createRuntimeConfig(data, jwtSecret) {
     competitionMode: data.NODE_ENV === 'production',
     isTest: data.NODE_ENV === 'test',
     port: data.PORT,
-    mongodbUri: data.MONGODB_URI,
+    mongodbUri: data.NODE_ENV === 'test' ? undefined : data.MONGODB_URI,
     jwtSecret,
     jwtExpiresIn: data.JWT_EXPIRES_IN,
     clientUrls: data.NODE_ENV === 'production'

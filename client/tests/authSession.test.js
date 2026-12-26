@@ -127,3 +127,27 @@ it('does not clear a new authenticated session on a late anonymous 401', async (
   expect(useAuthStore.getState().token).toBe('new-token')
   useAuthStore.getState().logout()
 })
+
+it('keeps a session through a temporary restore failure and clears it on a confirmed 401', async () => {
+  const { useAuthStore } = await import('../src/stores/authStore.js')
+  const user = { id: 'fan', role: 'fan' }
+  useAuthStore.getState().applySession('saved-token', user)
+  useAuthStore.setState({ status: 'restoring' })
+  const request = vi.spyOn(api, 'get')
+    .mockRejectedValueOnce({ response: { status: 503 } })
+    .mockResolvedValueOnce({ data: { user } })
+    .mockRejectedValueOnce({ response: { status: 401 } })
+  try {
+    await useAuthStore.getState().restoreSession()
+    expect(useAuthStore.getState()).toMatchObject({ status: 'restore-error', token: 'saved-token' })
+    expect(sessionStorage.getItem('krikbuzz.token')).toBe('saved-token')
+    await useAuthStore.getState().restoreSession()
+    expect(useAuthStore.getState()).toMatchObject({ status: 'authenticated', user })
+    useAuthStore.setState({ status: 'restoring' })
+    await useAuthStore.getState().restoreSession()
+    expect(useAuthStore.getState()).toMatchObject({ status: 'anonymous', token: null })
+  } finally {
+    request.mockRestore()
+    useAuthStore.getState().logout()
+  }
+})

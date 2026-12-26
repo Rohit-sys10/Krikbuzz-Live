@@ -62,14 +62,6 @@ export function useMatchSync() {
         const snapshot = matches.find((match) => match.matchId === activeMatchId)
         if (!snapshot) throw new Error(`Match "${activeMatchId}" was not found.`)
 
-        if (tracksViewer) {
-          const simulatorStatus = await registerMatchViewer(activeMatchId, VIEWER_ID, {
-            signal,
-          })
-          if (signal.aborted) return false
-          useMatchStore.getState().setSimulatorStatus(simulatorStatus)
-        }
-
         const since = Math.max(0, snapshot.lastSeq - MAX_RECENT_BALLS)
         const balls = await fetchBallsAfter(activeMatchId, since, {
           signal,
@@ -119,6 +111,18 @@ export function useMatchSync() {
       if (!ready) {
         scheduleReconnect()
         return
+      }
+
+      if (tracksViewer) {
+        const previousStatus = useMatchStore.getState().simulatorStatus
+        void registerMatchViewer(activeMatchId, VIEWER_ID, { signal })
+          .then((status) => {
+            const store = useMatchStore.getState()
+            if (!signal.aborted && store.simulatorStatus === previousStatus) {
+              store.setSimulatorStatus(status)
+            }
+          })
+          .catch(() => {})
       }
 
       const seq = useMatchStore.getState().lastAppliedSeq

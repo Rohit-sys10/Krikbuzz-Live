@@ -37,8 +37,8 @@ export function Navbar({ onNavigate, onOpenInteraction }) {
           <Logo compactOnMobile />
         </Link>
 
-        <nav aria-label="Dashboard sections" className="hidden lg:block">
-          <ul className="flex items-center gap-0.5">
+        <nav aria-label="Dashboard sections" className="hidden min-w-0 overflow-x-auto lg:block">
+          <ul className="flex w-max items-center gap-0.5 px-1 py-1">
             {NAV_ITEMS.map((item) => (
               <li key={item.label}>
                 <button
@@ -65,7 +65,7 @@ export function Navbar({ onNavigate, onOpenInteraction }) {
           </ul>
         </nav>
 
-        <div className="flex items-center gap-2 sm:gap-3">
+        <div className="flex shrink-0 items-center gap-2 sm:gap-3">
           <StatusBadge
             tone={syncPresentation.tone}
             dot

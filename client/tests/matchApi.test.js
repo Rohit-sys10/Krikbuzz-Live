@@ -79,11 +79,11 @@ describe('prediction and leaderboard API calls', () => {
     const post = vi.spyOn(api, 'post').mockResolvedValueOnce({ data: { prediction } })
 
     await expect(
-      submitPrediction('demo', { innings: 2, over: 3, bucket: '11+' }),
+      submitPrediction('demo', { cycle: 4, innings: 2, over: 3, bucket: '11+' }),
     ).resolves.toEqual(prediction)
     expect(post).toHaveBeenCalledWith(
       '/matches/demo/predictions',
-      { innings: 2, over: 3, bucket: '11+' },
+      { cycle: 4, innings: 2, over: 3, bucket: '11+' },
       { signal: undefined },
     )
     post.mockRestore()

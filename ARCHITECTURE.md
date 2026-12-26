@@ -321,7 +321,7 @@ scoring logic or access models directly from route handlers.
 | `POST /api/matches/:id/simulator/pause` / `resume` | Implemented; administrator-only development controls; disabled in production/competition mode. |
 | `GET /api/matches/:id/storage`                     | Implemented; administrator-only on-demand database/ball storage and bounded gzip report. |
 | `POST /api/matches/:id/simulate`                   | Implemented; Bearer auth + database role check; one generated delivery through the serialized simulator and transactional match service; disabled in production/competition mode. |
-| `POST /api/matches/:id/predictions`                 | Implemented; fan Bearer auth; body `{ innings, over, bucket }`; cycle/innings-scoped uniqueness and transaction-serialized prediction window. |
+| `POST /api/matches/:id/predictions`                 | Fan Bearer auth. Body `{ cycle?, innings, over, bucket }`. A supplied cycle must match the persisted window within the submission transaction. |
 | `GET /api/matches/:id/predictions`                  | Implemented; fan Bearer auth; returns only the caller's persisted predictions. |
 | `GET /api/matches/:id/leaderboard`                  | Implemented; public all-cycle aggregate with deterministic ties and privacy-safe fan projection. |
 | `POST /api/matches/:id/chat`                        | Bearer auth and trimmed `{ text }` up to 280 characters. Approved messages persist before broadcast and return `201 { message }`. Returns `422` for rejection, `503` without a reliable decision and `429` with `Retry-After` beyond five validated account attempts per rolling ten seconds. |

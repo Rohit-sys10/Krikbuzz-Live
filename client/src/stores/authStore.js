@@ -54,7 +54,7 @@ if (storedToken) setAuthToken(storedToken)
 export const useAuthStore = create((set, get) => ({
   token: storedToken,
   user: storedToken ? readStoredUser() : null,
-  // idle | restoring | authenticated | anonymous
+  // restoring | restore-error | authenticated | anonymous
   status: storedToken ? 'restoring' : 'anonymous',
 
   async signup(values) {
@@ -103,8 +103,10 @@ export const useAuthStore = create((set, get) => ({
       setAuthToken(token)
       writeSession(token, user)
       set({ user, status: 'authenticated' })
-    } catch {
-      if (isCurrent()) get().logout()
+    } catch (error) {
+      if (!isCurrent()) return
+      if (error?.response?.status === 401) get().logout()
+      else set({ status: 'restore-error' })
     }
   },
 }))

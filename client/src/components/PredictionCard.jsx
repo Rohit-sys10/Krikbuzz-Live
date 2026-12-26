@@ -206,6 +206,7 @@ export function PredictionCard({ className }) {
       const prediction = await submitPrediction(
         submittedMatchId,
         {
+          cycle: predictionWindow.cycle,
           innings: predictionWindow.innings,
           over: predictionWindow.over,
           bucket: selectedBucket,
@@ -231,7 +232,11 @@ export function PredictionCard({ className }) {
       }
       setSubmitError(getApiErrorMessage(error, 'Your prediction could not be submitted.'))
       if (error?.response?.status === 409) {
-        useMatchStore.getState().refreshPredictionData(submittedMatchId)
+        const store = useMatchStore.getState()
+        store.refreshPredictionData(submittedMatchId)
+        if (error.response.data?.error?.code !== 'PREDICTION_ALREADY_SUBMITTED') {
+          store.retrySync()
+        }
       }
     } finally {
       if (generation === submissionGeneration.current) {

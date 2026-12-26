@@ -320,14 +320,17 @@ same transaction path as the automatic simulator; requests are serialized with a
 
 ### Prediction API
 
-`POST /api/matches/:id/predictions` requires a fan Bearer token and accepts exactly:
+`POST /api/matches/:id/predictions` requires a fan Bearer token. The dashboard sends the cycle
+from the displayed prediction window:
 
 ```json
-{ "innings": 1, "over": 1, "bucket": "6-10" }
+{ "cycle": 1, "innings": 1, "over": 1, "bucket": "6-10" }
 ```
 
 `bucket` is one of `"0-5"`, `"6-10"` or `"11+"`; `innings` is 1 or 2 and `over` is a positive
-integer. A successful response is `201 { "prediction": ... }` with the persisted cycle, prediction,
+integer. `cycle` is an optional positive integer for compatibility with existing callers. A
+supplied cycle that has already changed returns `409`. A successful response is
+`201 { "prediction": ... }` with the persisted cycle, prediction,
 status and settlement fields. `GET /api/matches/:id/predictions` uses the same fan authorization and
 returns only the authenticated user's records. Invalid bodies return `400`; unauthenticated and
 non-fan callers receive `401` and `403`; unknown matches return `404`.

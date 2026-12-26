@@ -22,10 +22,25 @@ function SessionLoader() {
 export function ProtectedRoute({ role, children }) {
   const status = useAuthStore((state) => state.status)
   const user = useAuthStore((state) => state.user)
+  const restoreSession = useAuthStore((state) => state.restoreSession)
+  const logout = useAuthStore((state) => state.logout)
   const location = useLocation()
 
   if (status === 'restoring' || status === 'idle') {
     return <SessionLoader />
+  }
+
+  if (status === 'restore-error') {
+    return (
+      <div className="flex min-h-svh flex-col items-center justify-center gap-5 px-6 text-center">
+        <Logo size="lg" />
+        <p className="text-sm text-muted" role="alert">Your session could not be verified. Please try again.</p>
+        <div className="flex gap-4">
+          <button type="button" className="px-3 py-2 text-primary underline" onClick={restoreSession}>Retry</button>
+          <button type="button" className="px-3 py-2 underline" onClick={logout}>Sign out</button>
+        </div>
+      </div>
+    )
   }
 
   if (status !== 'authenticated' || !user) {

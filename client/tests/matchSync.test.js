@@ -35,6 +35,18 @@ afterEach(() => {
   fixture.cleanup?.()
   vi.useRealTimers()
   vi.unstubAllGlobals()
+  vi.clearAllMocks()
+})
+
+it('opens live scoring even when viewer registration fails', async () => {
+  vi.useFakeTimers()
+  vi.stubGlobal('navigator', { onLine: true })
+  fetchMatches.mockResolvedValue([{ matchId: 'demo', cycle: 1, lastSeq: 10 }])
+  registerMatchViewer.mockRejectedValueOnce(new Error('Viewer endpoint unavailable'))
+  useMatchSync()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(registerMatchViewer).toHaveBeenCalledOnce()
+  expect(createMatchWebSocket).toHaveBeenCalledOnce()
 })
 
 it('ignores superseded bootstrap responses and cancels retries on reconnect and offline', async () => {

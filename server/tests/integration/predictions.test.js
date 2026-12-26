@@ -263,6 +263,10 @@ describe('match predictions', () => {
     expect(completedMatch.body.error.code).toBe('MATCH_COMPLETED')
     await advanceDemoCycle()
 
+    const stale = await predictionRequest(fanToken, { cycle: 1, innings: 1, over: 1, bucket: '0-5' })
+    expect(stale.status).toBe(409)
+    expect(stale.body.error.code).toBe('PREDICTION_WINDOW_CLOSED')
+
     const response = await predictionRequest(fanToken, {
       innings: 1,
       over: 1,

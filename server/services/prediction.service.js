@@ -234,10 +234,10 @@ function assertPredictionWindow(match, innings, over) {
   }
 }
 
-export async function submitPrediction({ matchId, userId, innings, over, bucket }) {
+export async function submitPrediction({ matchId, userId, cycle, innings, over, bucket }) {
   const normalizedMatchId = matchIdSchema.parse(matchId)
   const predictionId = await serializeMatchWrite(normalizedMatchId, () =>
-    persistPrediction({ normalizedMatchId, userId, innings, over, bucket }))
+    persistPrediction({ normalizedMatchId, userId, cycle, innings, over, bucket }))
   const prediction = await Prediction.findById(predictionId).lean()
   if (!prediction) {
     throw new Error('Committed prediction could not be loaded.')
@@ -245,7 +245,7 @@ export async function submitPrediction({ matchId, userId, innings, over, bucket 
   return { matchId: normalizedMatchId, prediction }
 }
 
-async function persistPrediction({ normalizedMatchId, userId, innings, over, bucket }) {
+async function persistPrediction({ normalizedMatchId, userId, cycle, innings, over, bucket }) {
   try {
     return await runMatchTransaction(async (session) => {
       const match = await Match.findOne({ matchId: normalizedMatchId }).session(session).lean()
@@ -253,6 +253,9 @@ async function persistPrediction({ normalizedMatchId, userId, innings, over, buc
         throw new HttpError(404, 'MATCH_NOT_FOUND', 'The requested match was not found.')
       }
 
+      if (cycle !== undefined && cycle !== match.cycle) {
+        throw new HttpError(409, 'PREDICTION_WINDOW_CLOSED', 'The match cycle changed. Choose a prediction for the current over.')
+      }
       assertPredictionWindow(match, innings, over)
 
       const lock = await Match.updateOne(
