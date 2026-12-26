@@ -160,10 +160,8 @@ persisted event/state before returning.
 `createSimulator` loop, idempotent `pause`, `resume`, `status`, viewer lease registration and
 `simulateOnce`. Automatic ticks and administrator-triggered deliveries share a per-process queue,
 load current state before generating outcomes, and persist through `processDelivery`. Pause cancels
-scheduled work and lets in-flight transactions settle; resume never changes match state. Development
-idle pause is scheduled after 30 seconds without viewer heartbeats; a viewer resumes only an idle
-pause, never a manual/configured pause. In production, automatic simulation is forced on, idle pause
-and manual pause/resume/delivery controls are disabled. The interval default remains 2500 ms and its
+scheduled work and lets in-flight transactions settle; resume never changes match state. Runtime keeps idle pause disabled. In production, automatic simulation is forced on and manual
+pause/resume/delivery controls are disabled. The interval default remains 2500 ms and its
 maximum is 3000 ms. Graceful shutdown drains in-flight simulation and archival work before closing
 the database. The backend supports one simulator-owning instance; there is no distributed lease.
 
@@ -183,6 +181,42 @@ chunks used 22,413 bytes including archive indexes, or 38,797 bytes including th
 collection’s retained indexes. The gzip payloads occupied 8,889 bytes from 131,172 JSON bytes.
 The standalone Match status index was removed from the model declaration because current
 queries do not filter by status; no index-drop migration is run automatically against existing data.
+
+### Module 6 reliability boundaries
+
+A delivery commits template commentary and its durable state in the same transaction as the Ball.
+With commentary enabled the state is pending, and otherwise it is terminal template fallback.
+One worker scan owns up to eight deliveries. Claims expire after 30 seconds and carry a bounded
+attempt count. The worker collects for up to 20 seconds before dispatch/fallback and skips provider
+work on deliveries at least 60 seconds old. Exceptions leave recoverable work under a lease.
+Confirmed terminal writes publish `commentary` with `matchId`, `cycle` and `ballSeq`. The client also
+accepts a `commentary-batch` envelope with `matchId`, optional shared `cycle` and `updates`. These
+updates affect commentary only. Reconnect reconciles pending visible records through bounded REST
+pages. A superseded bootstrap aborts its requests and cannot replace the active socket.
+
+Adaptive dispatch uses simulator cadence, rolling request/token availability, remaining Gemini
+daily quota through Pacific midnight and conservative Groq daily pacing. Shared and per-purpose
+caps apply at each HTTP dispatch. Generation-provider requests reserve a Q&A share even without
+TPM; commentary requires configured TPM. Local token reservations estimate UTF-8 payload and
+output headroom. A provider can select only provided lines for provided delivery IDs. Ask accepts
+only an exact server-generated answer choice. Provider diagnostics contain provider, purpose,
+failure code and HTTP status, and omit response bodies and credentials. Q&A recomputes from
+stored facts per request.
+
+Prediction submission, delivery and cycle rollover share one per-match FIFO. Transient failures
+retry boundedly, with session cleanup before restarting the transaction. Uncertain commit recovery
+checks the inserted ID for a delivery or prediction and the majority-visible cycle/start-sequence
+state for rollover. Provider calls and archive compression run outside that FIFO. Replay
+decompression can hold a read-only snapshot, and unbounded legacy REST replay and startup recovery
+of old pending predictions may cost more as history grows. WebSocket replay and expanded history
+use bounded pages.
+
+The [Module 6.4 isolated benchmark](./README.md#module-64-isolated-benchmark) recorded 59.06 bytes
+per archived delivery including indexes and a 10 ms loopback publish-to-receive maximum during
+slow AI and a 429. Production capacity depends on the confirmed database cap, retained history
+and growth of predictions, chat and users. The release topology requires one simulator-owning
+backend, transaction-capable MongoDB, configured quotas for AI use and deployment-side validation
+of the public HTTPS/WSS path.
 
 ### Prediction
 
@@ -374,7 +408,8 @@ App.jsx: restoreSession() once + one app-level useMatchSync()
   and shows newest overs first while preserving delivery order within an over. One-based labels use
   persisted `over.deliveryInOver`; the scoreboard continues to derive standard over notation and
   run rates from legal-ball counts. Full commentary uses bounded older-history requests only when
-  expanded; deterministic text is retained and AI commentary remains unimplemented.
+  expanded, with a 240-delivery older-history cap and 60 recent deliveries. Pending and template
+  summaries have distinct presentation from persisted AI-selected wording.
 - **Admin controls** (`components/AdminControls.jsx`) use the shared Axios client for simulator
   status, development-only pause/resume and controlled delivery. Pause/resume status is reflected in
   the authoritative match store; backend role checks and competition-mode restrictions are

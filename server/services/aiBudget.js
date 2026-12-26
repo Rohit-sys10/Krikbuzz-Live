@@ -96,7 +96,7 @@ export function createProviderGate(provider, config, { now, sleep, commentaryQaR
     }
     const purposeBudget = purposes.get(purpose)
     if (!purposeBudget) throw new AiError('not_configured', provider)
-    const reserveQa = provider !== 'openai' && tokens && purpose !== 'qa'
+    const reserveQa = provider !== 'openai' && purpose !== 'qa'
     const windows = [...shared, ...purposeBudget, ...(reserveQa ? nonQa : [])]
     const tokenWindows = [tokens, reserveQa ? nonQaTokens : null].filter(Boolean)
     if (windows.some((window) => window.remaining(time) < 1) ||

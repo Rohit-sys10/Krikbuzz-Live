@@ -3,7 +3,7 @@ import { readAiConfig } from '../../config/ai.js'
 import { Ball } from '../../models/Ball.js'
 import { Match } from '../../models/Match.js'
 import { createAiService } from '../../services/ai.service.js'
-import { createProviderGate } from '../../services/aiBudget.js'
+import { createProviderGate, nextPacificDay } from '../../services/aiBudget.js'
 import { createCommentaryWorker } from '../../services/commentaryWorker.js'
 import { advanceDemoCycle, initializeDemoMatch, listBallsAfter, processDelivery } from '../../services/match.service.js'
 import { archiveEligibleBatch } from '../../services/ballArchive.service.js'
@@ -213,4 +213,44 @@ it('leaves a leased ball hot and later archives its confirmed AI wording', async
   expect((await listBallsAfter('demo', 0))[0]).toMatchObject({
     commentary: '1 run to the batter.', commentaryStatus: 'completed', commentarySource: 'ai',
   })
+})
+
+it('reserves request headroom even without provider TPM and enforces the rolling Groq day', async () => {
+  const caps = { rpm: 4, rpd: 4 }
+  let time = 1
+  const gate = createProviderGate('groq', {
+    ...caps, concurrency: 1, budgets: { commentary: caps, moderation: caps, qa: caps },
+  }, { now: () => time, commentaryQaReserve: 0.25 })
+  const send = vi.fn(async () => true)
+  for (let i = 0; i < 3; i += 1) await gate('moderation', send)
+  await expect(gate('moderation', send)).rejects.toMatchObject({ code: 'quota' })
+  await expect(gate('qa', send)).resolves.toBe(true)
+  time += 60_000
+  await expect(gate('qa', send)).rejects.toMatchObject({ code: 'quota' })
+  time = 86_400_001
+  await expect(gate('moderation', send)).resolves.toBe(true)
+  expect(send).toHaveBeenCalledTimes(5)
+})
+
+it('calculates actual Pacific midnight across both daylight-saving changes', () => {
+  expect(nextPacificDay(Date.parse('2026-03-08T08:00:00Z'))).toBe(Date.parse('2026-03-09T07:00:00Z'))
+  expect(nextPacificDay(Date.parse('2026-11-01T07:00:00Z'))).toBe(Date.parse('2026-11-02T08:00:00Z'))
+})
+
+it('decreases effective batch size under token pressure and falls back on malformed JSON', async () => {
+  for (let index = 0; index < 10; index += 1) await pendingBall()
+  const fetch = vi.fn(async () => Response.json({ candidates: [{ finishReason: 'STOP', content: {
+    parts: [{ text: '{"lines":' }],
+  } }] }))
+  const { ai, worker } = setup(fetch, {
+    GEMINI_TPM: '2300', GEMINI_COMMENTARY_RPM: '1', GEMINI_COMMENTARY_RPD: '6',
+  })
+  expect(ai.commentaryTarget(2500)).toBe(2)
+  await worker.runOnce()
+  const body = JSON.parse(fetch.mock.calls[0][1].body)
+  expect(JSON.parse(body.contents[0].parts[0].text)).toHaveLength(2)
+  expect(await worker.status()).toMatchObject({
+    pending: 2, processing: 0, completed: 0, fallbacks: 8, providerRequests: 1,
+  })
+  expect(await Ball.countDocuments({ commentarySource: 'template' })).toBe(10)
 })

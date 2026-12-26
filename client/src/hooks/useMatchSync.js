@@ -24,15 +24,10 @@ export function useMatchSync() {
     let reconnectTimer = null
     let currentConnection = null
     let retryAttempts = 0
-    let recoveryInProgress = false
     let bootstrapController = null
-    let intentionalClose = false
 
     function closeConnection(reason) {
-      if (currentConnection) {
-        intentionalClose = true
-        currentConnection.close(1000, reason)
-      }
+      currentConnection?.close(1000, reason)
       currentConnection = null
     }
 
@@ -58,31 +53,28 @@ export function useMatchSync() {
       }, delay + jitter)
     }
 
-    async function bootstrap() {
-      if (disposed) return false
-      bootstrapController?.abort()
-      bootstrapController = new AbortController()
+    async function bootstrap(signal) {
       useMatchStore.getState().beginSync()
 
       try {
-        const matches = await fetchMatches({ signal: bootstrapController.signal })
-        if (disposed) return false
+        const matches = await fetchMatches({ signal })
+        if (signal.aborted) return false
         const snapshot = matches.find((match) => match.matchId === activeMatchId)
         if (!snapshot) throw new Error(`Match "${activeMatchId}" was not found.`)
 
         if (tracksViewer) {
           const simulatorStatus = await registerMatchViewer(activeMatchId, VIEWER_ID, {
-            signal: bootstrapController.signal,
+            signal,
           })
-          if (disposed) return false
+          if (signal.aborted) return false
           useMatchStore.getState().setSimulatorStatus(simulatorStatus)
         }
 
         const since = Math.max(0, snapshot.lastSeq - MAX_RECENT_BALLS)
         const balls = await fetchBallsAfter(activeMatchId, since, {
-          signal: bootstrapController.signal,
+          signal,
         })
-        if (disposed) return false
+        if (signal.aborted) return false
 
         const newestReplaySeq = balls.reduce(
           (highest, ball) => Math.max(highest, ball.seq),
@@ -90,8 +82,8 @@ export function useMatchSync() {
         )
         let authoritativeSnapshot = snapshot
         if (newestReplaySeq > snapshot.lastSeq) {
-          const refreshedMatches = await fetchMatches({ signal: bootstrapController.signal })
-          if (disposed) return false
+          const refreshedMatches = await fetchMatches({ signal })
+          if (signal.aborted) return false
           authoritativeSnapshot = refreshedMatches.find(
             (match) => match.matchId === activeMatchId,
           ) ?? snapshot
@@ -104,7 +96,7 @@ export function useMatchSync() {
         useMatchStore.getState().setSynchronizing()
         return true
       } catch (error) {
-        if (!disposed && error?.code !== 'ERR_CANCELED') {
+        if (!signal.aborted && error?.code !== 'ERR_CANCELED') {
           const message = error?.message?.includes('was not found')
             ? error.message
             : getApiErrorMessage(error)
@@ -116,11 +108,16 @@ export function useMatchSync() {
 
     async function connect() {
       if (disposed || !globalThis.navigator?.onLine) return
+      clearReconnect()
       closeConnection('Replacing match subscription')
+      bootstrapController?.abort()
+      bootstrapController = new AbortController()
+      const { signal } = bootstrapController
 
-      const ready = await bootstrap()
-      if (!ready || disposed) {
-        if (!disposed) scheduleReconnect()
+      const ready = await bootstrap(signal)
+      if (signal.aborted) return
+      if (!ready) {
+        scheduleReconnect()
         return
       }
 
@@ -135,7 +132,6 @@ export function useMatchSync() {
         }
         return
       }
-      intentionalClose = false
 
       currentConnection = createMatchWebSocket({
         url,
@@ -154,11 +150,10 @@ export function useMatchSync() {
             if (ball.commentaryStatus !== 'pending' && ball.commentaryStatus !== 'processing') continue
             pendingPages.add(Math.ceil(ball.seq / MAX_RECENT_BALLS) * MAX_RECENT_BALLS + 1)
           }
-          const signal = bootstrapController?.signal
           for (const before of pendingPages) {
             void fetchBallsBefore(activeMatchId, before, MAX_RECENT_BALLS, { signal })
               .then(({ balls }) => {
-                if (disposed || signal?.aborted) return
+                if (signal.aborted) return
                 useMatchStore.getState().applyCommentary({
                   type: 'commentary-batch',
                   matchId: activeMatchId,
@@ -173,7 +168,7 @@ export function useMatchSync() {
         onBall: (event) => {
           if (disposed) return
           const gap = useMatchStore.getState().applyLiveBallEvent(event)
-          if (gap !== null) void recoverFromGap()
+          if (gap !== null) void connect()
         },
         onSimulator: (event) => {
           if (disposed || event.matchId !== activeMatchId || !event.simulator) return
@@ -196,11 +191,7 @@ export function useMatchSync() {
           if (!disposed) useMatchStore.getState().applyCommentary(event)
         },
         onClose: (event) => {
-          if (intentionalClose) {
-            intentionalClose = false
-            return
-          }
-          if (disposed || recoveryInProgress) return
+          if (signal.aborted) return
           if (!globalThis.navigator?.onLine) {
             useMatchStore.getState().setOffline()
             return
@@ -210,7 +201,7 @@ export function useMatchSync() {
               ? 'The live sequence needs to be restored.'
               : 'The live connection was interrupted.',
           )
-          if (event.code === 1008) void recoverFromGap()
+          if (event.code === 1008) void connect()
           else scheduleReconnect()
         },
         onError: () => {
@@ -222,15 +213,6 @@ export function useMatchSync() {
       })
     }
 
-    async function recoverFromGap() {
-      if (disposed || recoveryInProgress) return
-      recoveryInProgress = true
-      clearReconnect()
-      closeConnection('Recovering match sequence')
-      recoveryInProgress = false
-      if (!disposed) await connect()
-    }
-
     function handleOnline() {
       if (disposed) return
       retryAttempts = 0
@@ -240,6 +222,7 @@ export function useMatchSync() {
     function handleOffline() {
       if (disposed) return
       clearReconnect()
+      bootstrapController?.abort()
       useMatchStore.getState().setOffline()
       closeConnection('Browser offline')
     }

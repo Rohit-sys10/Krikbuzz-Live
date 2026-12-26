@@ -52,8 +52,12 @@ async function main() {
 
   const clients = []
   const latencies = []
+  const replayTimes = []
+  let replayedDeliveries = 0
+  let invalidSyncCursors = 0
   async function openClient(index, since, previous) {
     return new Promise((resolve, reject) => {
+      const openedAt = performance.now()
       const socket = new WebSocket(connectionUrl(since))
       const state = {
         index,
@@ -68,13 +72,16 @@ async function main() {
       socket.on('message', (data) => {
         const event = JSON.parse(data.toString())
         if (event.type === 'sync') {
-          state.synchronized = true
           if (!state.syncResolve) return
+          if (event.seq !== state.lastSeq) invalidSyncCursors += 1
+          state.synchronized = true
+          if (previous) replayTimes.push(performance.now() - openedAt)
           state.syncResolve()
           state.syncResolve = null
           return
         }
         if (event.type !== 'ball' || !Number.isSafeInteger(event.seq)) return
+        if (previous && !state.synchronized) replayedDeliveries += 1
         if (state.sequences.has(event.seq)) state.duplicates += 1
         else state.sequences.add(event.seq)
         if (event.seq < state.lastSeq) state.outOfOrder += 1
@@ -172,9 +179,13 @@ async function main() {
     duplicateDeliveries: duplicateTotal,
     outOfOrderEvents: outOfOrderTotal,
     unexpectedCloses,
+    completedReconnects: replayTimes.length,
+    replayedDeliveries,
+    maxReconnectSyncMs: Number(Math.max(...replayTimes).toFixed(2)),
+    invalidSyncCursors,
   }, null, 2))
 
-  if (missingTotal || duplicateTotal || outOfOrderTotal || violations || unexpectedCloses || !latencies.length) {
+  if (missingTotal || duplicateTotal || outOfOrderTotal || violations || unexpectedCloses || invalidSyncCursors || !latencies.length) {
     process.exitCode = 1
   }
 }

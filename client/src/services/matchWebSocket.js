@@ -26,7 +26,9 @@ export function createMatchWebSocket({
     }
   }
 
-  socket.addEventListener('open', () => onOpen?.())
+  socket.addEventListener('open', () => {
+    if (!disposed) onOpen?.()
+  })
   socket.addEventListener('message', (message) => {
     if (disposed) return
     try {

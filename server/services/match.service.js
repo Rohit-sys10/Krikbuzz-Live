@@ -445,6 +445,10 @@ async function persistNextCycle(normalizedMatchId) {
     }
     cycleAdvanced = true
     return nextState
+  }, {
+    resolveUnknownCommit: async ({ _id, cycle, cycleStartSeq, lastSeq }) => cycleAdvanced && Boolean(
+      await Match.exists({ _id, cycle, cycleStartSeq, lastSeq, status: 'upcoming' }).readConcern('majority'),
+    ),
   })
   if (cycleAdvanced) broadcastPredictionWindow(nextState)
   return nextState

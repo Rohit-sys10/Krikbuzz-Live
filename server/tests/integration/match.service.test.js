@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import mongoose from 'mongoose'
-import { createHash } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { gzipSync } from 'node:zlib'
 import { Ball } from '../../models/Ball.js'
 import { BallArchive } from '../../models/BallArchive.js'
@@ -12,6 +12,7 @@ import {
   archiveEligibleBatch,
   decodeBallArchive,
   getBallStorageReport,
+  MAX_ARCHIVE_DOCUMENT_BYTES,
   readArchivedAndLiveBallsAfterPage,
 } from '../../services/ballArchive.service.js'
 import {
@@ -362,4 +363,75 @@ describe('transactional match service', () => {
     expect(await Ball.countDocuments({ matchId: 'demo' })).toBe(0)
     expect(await listBallsAfter('demo', 0)).toHaveLength(7)
   })
+})
+
+it('recovers an acknowledged-in-storage rollover and prediction before the queued delivery', async () => {
+  await initializeDemoMatch({ maxOvers: 1 })
+  for (let delivery = 0; delivery < 12; delivery += 1) await processDelivery('demo', { batRuns: 0 })
+  const user = await User.create({ name: 'Fan', email: 'rollover@isolated.test', passwordHash: 'test-only' })
+  const { prototype } = mongoose.mongo.ClientSession
+  const commit = prototype.commitTransaction
+  const unknown = new mongoose.mongo.MongoError('simulated commit acknowledgement loss')
+  unknown.addErrorLabel('UnknownTransactionCommitResult')
+  const attempts = new Map()
+  const commits = vi.spyOn(prototype, 'commitTransaction').mockImplementation(async function () {
+    if (!attempts.has(this) && attempts.size >= 2) return commit.call(this)
+    const count = (attempts.get(this) ?? 0) + 1
+    attempts.set(this, count)
+    if (count === 1) await commit.call(this)
+    throw unknown
+  })
+  const writes = [
+    advanceDemoCycle(),
+    submitPrediction({ matchId: 'demo', userId: user._id, innings: 1, over: 1, bucket: '0-5' }),
+    processDelivery('demo', { batRuns: 1 }),
+  ]
+  try {
+    const [cycle, prediction, delivery] = await Promise.all(writes)
+    expect(cycle).toMatchObject({ cycle: 2, cycleStartSeq: 13, lastSeq: 12 })
+    expect(prediction.prediction).toMatchObject({ cycle: 2, over: 1 })
+    expect(delivery.event).toMatchObject({ cycle: 2, seq: 13 })
+    expect([...attempts.values()]).toEqual([5, 5])
+    expect([...attempts.keys()].every((session) => session.hasEnded)).toBe(true)
+    expect(await Prediction.countDocuments()).toBe(1)
+  } finally {
+    await Promise.allSettled(writes)
+    commits.mockRestore()
+  }
+})
+
+it('splits large legacy payloads under the BSON cap and refuses deletion if stored bytes differ', async () => {
+  await initializeDemoMatch({ maxOvers: 1 })
+  for (let delivery = 0; delivery < 12; delivery += 1) await processDelivery('demo', { batRuns: 0 })
+  await advanceDemoCycle()
+  const createdAt = new Date(Date.now() - 48 * 3600_000)
+  for (let seq = 1; seq <= 12; seq += 1) {
+    await Ball.collection.updateOne({ seq }, { $set: { createdAt, legacyPayload: randomBytes(70_000).toString('hex') } })
+  }
+  const original = await Ball.find().sort({ seq: 1 }).lean()
+  const create = BallArchive.create.bind(BallArchive)
+  vi.spyOn(BallArchive, 'create').mockImplementationOnce(async ([chunk], options) => {
+    const result = await create([chunk], options)
+    const altered = Buffer.from(chunk.compressedData)
+    altered[0] ^= 1
+    await BallArchive.collection.updateOne({ _id: chunk._id }, { $set: { compressedData: altered } }, options)
+    return result
+  })
+  await expect(archiveEligibleBatch()).rejects.toThrow('Persisted archive differs')
+  expect(await Ball.countDocuments()).toBe(12)
+  expect(await BallArchive.countDocuments()).toBe(0)
+
+  let archived = 0
+  for (let batch = 0; batch < 12; batch += 1) {
+    const count = await archiveEligibleBatch()
+    if (!count) break
+    archived += count
+  }
+  const chunks = await BallArchive.find().sort({ firstSeq: 1 }).lean()
+  expect(archived).toBe(12)
+  expect(chunks.length).toBeGreaterThan(2)
+  expect(chunks.every((chunk) => mongoose.mongo.BSON.calculateObjectSize(chunk) <= MAX_ARCHIVE_DOCUMENT_BYTES)).toBe(true)
+  expect(await Ball.countDocuments()).toBe(0)
+  expect(JSON.parse(JSON.stringify(await listBallsAfter('demo', 0)))).toEqual(JSON.parse(JSON.stringify(original)))
+  expect(await archiveEligibleBatch()).toBe(0)
 })

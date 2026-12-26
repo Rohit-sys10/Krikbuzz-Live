@@ -99,3 +99,11 @@ it('rejects hallucinated formatting, returns facts during AI outages and refresh
   ai.moderateChat.mockResolvedValueOnce(false)
   expect((await ask('score')).status).toBe(422)
 })
+
+it('recomputes repeated questions after a delivery between requests', async () => {
+  const before = await ask('score')
+  expect(before.body.answer).toMatch(/delivery 0\): .*0\/0/)
+  await processDelivery('demo', { batRuns: 4 })
+  const after = await ask('score')
+  expect(after.body.answer).toMatch(/delivery 1\): .*4\/0/)
+})

@@ -10,7 +10,7 @@ a production-shaped MERN stack.
 > checks and admin provisioning. Prediction submission, server-side over locking and settlement,
 > restart recovery, the cross-cycle leaderboard and their dashboard integrations are implemented.
 > Fan Chat includes moderated submission, approved history and live WebSocket updates.
-> AI commentary and Ask the Match remain pending.
+> Module 6 adds durable AI-assisted commentary, verified gzip archives and Ask the Match.
 
 ## Tech stack
 
@@ -149,7 +149,7 @@ of uploading a local `.env`: Railway receives backend variables (`PORT`, `NODE_E
 | `SIMULATOR_INTERVAL_MS` | Automatic simulator target interval from 1–3000 ms; defaults to `2500`. |
 | `SIMULATOR_MANUAL_CONTROLS` | Development-only administrator pause/resume and one-delivery controls; defaults to `true`. |
 | `SIMULATOR_START_PAUSED` | Start the development simulator paused; defaults to `false`. A configured pause requires explicit administrator resume. |
-| `SIMULATOR_IDLE_PAUSE` | In development, pause after 30 seconds with no active dashboard viewers and resume only from an idle pause when a viewer returns; defaults to `true`. |
+| `SIMULATOR_IDLE_PAUSE` | Legacy setting. Runtime keeps automatic idle pause disabled. |
 | `DEMO_MAX_OVERS` | Legal-ball limit is six times this per-innings over count; defaults to `5`. |
 | `BALL_ARCHIVE_ENABLED` | Explicitly enables completed-cycle archival; defaults to `false` so existing records are never migrated automatically. |
 | `BALL_RETENTION_HOURS` | Minimum age for individual delivery retention before archival; defaults to `24` (range 1–720). |
@@ -164,17 +164,14 @@ sessions reset whenever the backend restarts. Production refuses to start withou
 and other backend settings server-side. Test mode forces automatic simulation off. The server
 connects to MongoDB, verifies transaction support, idempotently initializes the `demo` match, and
 then starts the automatic loop. Production is competition mode: the loop always runs, idle pause is
-disabled, and manual simulator controls return `403`. Development controls are configurable; viewer
-heartbeats expire after 30 seconds, idle pause never overrides a manual pause, and pause/resume does
-not modify match or sequence state. Each tick waits for the previous operation and targets one
+disabled, and manual simulator controls return `403`. Development controls are configurable. The viewer endpoint remains available, and explicit pause/resume preserves match and sequence state. Each tick waits for the previous operation and targets one
 delivery per configured interval. Graceful shutdown drains in-flight simulation and archival work
 before closing the database.
 
 Archival is opt-in. When enabled, the server archives eligible deliveries from completed demo cycles
 only after the configured retention period. It stores at most 200 deliveries per gzip batch, caps
 compressed documents at 512 KiB, verifies SHA-256 and decompressed event content before deleting
-source documents, and performs archive insertion/deletion in one transaction. Records marked with
-`commentaryStatus: "pending"` stay in the live collection. Replay transparently merges live and
+source documents, and performs archive insertion/deletion in one transaction. An active commentary lease keeps its delivery hot. Pending or expired work archives with terminal template text. Replay transparently merges live and
 archived records in sequence order. No TTL index or permanent history deletion is used.
 
 An isolated replica-set measurement over 31 existing Ball documents recorded 13,899 BSON bytes;
@@ -376,7 +373,7 @@ The dashboard retains its original layout and scroll-linked sections: `Live Matc
 Match tabs) and `Administrator Controls` (rendered only for administrators). The prediction card
 uses the authenticated tab user's persisted predictions and authoritative prediction-window events;
 the leaderboard card renders public API rankings. Fan Chat uses approved match history and the
-shared match socket. Ask the Match remains disabled.
+shared match socket. Ask the Match uses the authenticated match API.
 
 Desktop uses consistent 65/35 grid rows: live scoreboard with predictions, scorecard with
 leaderboard, then commentary with match interaction. Mobile stacks those same cards into one column;
@@ -419,6 +416,60 @@ classifier when OpenAI cannot decide. A confirmed rejection is final. Provider c
 and per-purpose caps are configurable. Each provider has at most one scheduled retry, and requests
 over concurrency are shed. Chat limits and local provider counters are per process and reset at restart.
 
+## Match commentary and Ask the Match
+
+Every committed delivery includes a template summary. `AI_BALL_COMMENTARY_ENABLED=true` persists
+pending work for up to eight deliveries per worker batch. Set the generation provider model, RPM,
+RPD and TPM from the quota available to this process. Configure the per-purpose ceilings in
+`.env.example`. `AI_COMMENTARY_QA_RESERVE_PERCENT` defaults to 25% of shared generation-provider
+requests and configured tokens, rounded down in whole units. Gemini's daily cap resets at Pacific
+midnight. Groq and OpenAI use a rolling 24-hour local cap. The provider still enforces its own
+limits, and local counters reset on restart.
+
+The dashboard labels AI-selected wording once it is persisted. Template text remains available
+during generation, failure or quota exhaustion. At 2.5 seconds per delivery, a budget of 50
+commentary requests per day covers at most 400 of 34,560 deliveries (1.16%) at the eight-ball limit,
+before token and failure losses. Effective coverage depends on the actual batch size.
+
+Authenticated `POST /api/matches/:id/ask` accepts `{ question }` with 1?160 trimmed characters and
+returns `{ answer }`. The endpoint accepts five validated attempts per account per minute and
+returns `Retry-After` on 429. Supported questions cover score, top scorer, wickets, run rate,
+chase target and supported over totals, including the previous cycle's final over when its stored
+boundary is available. Provider refusal, missing facts, unsupported questions and recorded-data
+fallback have separate outcomes. The browser renders plain text and calls only the application API.
+
+### Module 6.4 isolated benchmark
+
+From `server/`, run `node scripts/module6-benchmark.js`. The harness creates its own MongoDB
+replica set, binds an ephemeral loopback port and injects a mock Gemini fetch. It uses synthetic
+records and makes zero real-provider calls.
+
+- **Realtime:** 50 clients, 10 completed reconnects, 30 replayed deliveries and 570 live latency
+  samples over 12 observed sequences. Publish-to-receive p95 was 9 ms and max was 10 ms. Maximum
+  reconnect-to-sync time was 29.02 ms. Maximum observed delivery interval was 2,538 ms. There were
+  zero missing, duplicate or out-of-order balls, invalid sync cursors or unexpected closes. Zero
+  sockets remained after the test.
+- **Commentary:** The mock took four seconds to approve the first batch, then returned a 429
+  with a ten-minute cooldown. Two requests carried four deliveries each. At load completion,
+  four deliveries had AI wording, four had template fallback and five were pending. After drain,
+  four of 13 deliveries had AI wording (30.8%) and nine fell back. AI finalization took
+  4,581?12,127 ms from delivery completion. Template finalization took 683?20,465 ms.
+- **Storage:** 742 deliveries from 12 completed five-over cycles and an active cycle were measured
+  with 30 synthetic users, 120 predictions and 120 chat messages. Database BSON plus indexes fell
+  from 508,196 to 180,220 bytes. Ball and archive collections fell from 398,765 to 78,789 bytes.
+  The 718 cold deliveries used 42,407 bytes including archive indexes, or 59.06 bytes/delivery.
+  The other collections used 101,431 bytes, including users (13,392), Match (12,807),
+  predictions (49,454) and chat (33,778).
+
+For capacity planning at 2.5 seconds per delivery, budget about 18.00 MB for one hot day and
+2.04 MB per additional archived day at the measured mix, plus archival lag and other collections.
+As an illustration, 30 days from an empty database with 24-hour retention, about 420 additional
+hot deliveries for the 15-minute archive scan and cycle boundary, 10 predictions per cycle,
+120 chat messages per day and a fixed user/Match footprint project to about 149.84 MB. At an
+assumed 512 MiB cap that leaves about 369 MiB of headroom. The actual deadline, storage cap,
+starting usage, fan activity and deployment index growth determine production headroom. The
+benchmark used template-heavy stored data and loopback transport.
+
 ## Testing and build checks
 
 ```bash
@@ -458,9 +509,9 @@ closes or samples above one second. Vite reports the existing advisory for the >
 
 The app-level synchronizer fetches the match snapshot and replays deliveries after the last
 applied sequence over one match-scoped native WebSocket, reconnecting with REST recovery as needed.
-Dashboard viewers also send a stable heartbeat for development idle-pause handling. A Zustand match store
+The dashboard registers a stable viewer ID during bootstrap. A Zustand match store
 deduplicates by `matchId + seq`, keeps snapshots monotonic across cycles, and retains only the latest
-60 deliveries for rendering; older commentary is fetched in bounded pages only when expanded. The
+60 recent deliveries. Expanded commentary keeps up to 240 older deliveries and pages on demand. The
 backend retains replay continuity across live and compressed archive batches. The dashboard scoreboard,
 mobile bar, current over, scorecards, previous-innings summary and ball feed all read this same
 state. The store also holds the authoritative prediction window and feature-refresh revisions;
@@ -483,8 +534,6 @@ boundary.
 ## Intentionally deferred
 
 - Additional simulator owners / distributed coordination (one simulator-owning backend instance only)
-- Ask the Match verified-data Q&A
-- AI commentary generation workers and full commentary page
 - Refresh tokens, auth rate limiting, password reset
 
 ## Known limitations
@@ -498,10 +547,6 @@ boundary.
 - No refresh-token rotation; when the JWT expires the fan signs in again.
 - Auth endpoints have validation but no rate limiting yet.
 - Sending chat requires a reliable moderation decision from a configured provider.
-
-## Suggested next module
-
-Module 6 AI commentary is next. Ask the Match remains pending.
 
 See [ARCHITECTURE.md](./ARCHITECTURE.md) for data model conventions, auth design, request flow and
 the implemented Module 3/4 contracts.
