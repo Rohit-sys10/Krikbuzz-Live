@@ -149,11 +149,22 @@ export function useMatchSync() {
           store.syncPredictionWindow(activeMatchId, event.predictionWindow)
           store.syncSucceeded()
           if (tracksViewer) void useChatStore.getState().refresh(activeMatchId)
-          if (store.recentBalls.some((ball) => ball.commentaryStatus === 'pending')) {
-            void fetchBallsBefore(activeMatchId, event.seq + 1, MAX_RECENT_BALLS, {
-              signal: bootstrapController?.signal,
-            })
-              .then(({ balls }) => { if (!disposed) useMatchStore.getState().applyBalls(balls) })
+          const pendingPages = new Set()
+          for (const ball of [...store.historyBalls, ...store.recentBalls]) {
+            if (ball.commentaryStatus !== 'pending' && ball.commentaryStatus !== 'processing') continue
+            pendingPages.add(Math.ceil(ball.seq / MAX_RECENT_BALLS) * MAX_RECENT_BALLS + 1)
+          }
+          const signal = bootstrapController?.signal
+          for (const before of pendingPages) {
+            void fetchBallsBefore(activeMatchId, before, MAX_RECENT_BALLS, { signal })
+              .then(({ balls }) => {
+                if (disposed || signal?.aborted) return
+                useMatchStore.getState().applyCommentary({
+                  type: 'commentary-batch',
+                  matchId: activeMatchId,
+                  updates: balls.map((ball) => ({ ...ball, ballSeq: ball.seq })),
+                })
+              })
               .catch(() => {})
           }
           retryAttempts = 0

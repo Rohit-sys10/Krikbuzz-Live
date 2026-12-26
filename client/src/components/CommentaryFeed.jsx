@@ -1,6 +1,6 @@
-import { useState } from 'react'
+import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { ScrollText } from 'lucide-react'
-import { useMatchView } from '../hooks/useMatchView.js'
+import { commentaryLabel } from '../utils/commentary.js'
 import { fetchBallsBefore } from '../services/matchApi.js'
 import { useMatchStore } from '../stores/matchStore.js'
 import { cn } from '../utils/format.js'
@@ -29,7 +29,7 @@ function outcomeSrText(ball) {
   return `${ball.totalRuns} total run${ball.totalRuns === 1 ? '' : 's'}`
 }
 
-function Delivery({ ball }) {
+const Delivery = memo(function Delivery({ ball }) {
   return (
     <li key={`${ball.matchId}:${ball.seq}`} className="flex gap-3 border-t border-line py-3.5 first:border-t-0 first:pt-0">
       <span
@@ -51,6 +51,7 @@ function Delivery({ ball }) {
           {ball.extraType && <StatusBadge tone="warning">{ball.extraType}</StatusBadge>}
         </div>
         <p className="mt-1 text-sm leading-relaxed text-foreground/95">{getBallDescription(ball)}</p>
+        <p className="mt-1 text-xs text-muted">{commentaryLabel(ball)}</p>
         <p className="mt-1 text-xs tabular-nums text-muted">
           Cycle {ball.cycle} · Innings {ball.innings} · Score after {ball.scoreAfter.runs}/{ball.scoreAfter.wickets}
           {' '}({Math.floor(ball.scoreAfter.legalBalls / 6)}.{ball.scoreAfter.legalBalls % 6} overs)
@@ -58,10 +59,15 @@ function Delivery({ ball }) {
       </div>
     </li>
   )
+})
+
+export function CommentaryFeed(props) {
+  const matchId = useMatchStore((state) => state.activeMatchId)
+  return <MatchCommentaryFeed key={matchId} matchId={matchId} {...props} />
 }
 
-export function CommentaryFeed({ className }) {
-  const view = useMatchView()
+function MatchCommentaryFeed({ className, matchId }) {
+  const match = useMatchStore((state) => state.currentMatch)
   const recentBalls = useMatchStore((state) => state.recentBalls)
   const historyBalls = useMatchStore((state) => state.historyBalls)
   const historyHasMore = useMatchStore((state) => state.historyHasMore)
@@ -69,37 +75,54 @@ export function CommentaryFeed({ className }) {
   const [expanded, setExpanded] = useState(false)
   const [loadingHistory, setLoadingHistory] = useState(false)
   const [historyError, setHistoryError] = useState('')
-  if (!view) return null
+  const request = useRef(null)
+  useEffect(() => () => request.current?.abort(), [])
 
-  const currentCycleBalls = getCurrentAndPreviousOverBalls(view.match, recentBalls)
-  const visibleBalls = expanded
+  const groups = useMemo(() => groupCommentaryBalls(expanded
     ? [...historyBalls, ...recentBalls]
-    : currentCycleBalls
-  const groups = groupCommentaryBalls(visibleBalls)
-  const firstLoadedSeq = Math.min(...[...historyBalls, ...recentBalls].map((ball) => ball.seq), Infinity)
-  const canLoadOlder = Number.isFinite(firstLoadedSeq) &&
-    firstLoadedSeq > 1 &&
-    historyHasMore !== false
+    : match ? getCurrentAndPreviousOverBalls(match, recentBalls) : []),
+  [expanded, historyBalls, match, recentBalls])
+  const firstLoadedSeq = historyBalls[0]?.seq ?? recentBalls[0]?.seq
+  const canLoadOlder = firstLoadedSeq > 1 && historyHasMore !== false
+  const historyGapAfter = historyBalls.at(-1)?.seq
+  const hasHistoryGap = historyGapAfter != null && historyGapAfter + 1 < recentBalls[0]?.seq
 
-  async function loadOlder() {
-    if (loadingHistory || !canLoadOlder) return
+  async function loadOlder(before = firstLoadedSeq) {
+    if (request.current || before <= 1 || !Number.isSafeInteger(before)) return
+    const controller = new AbortController()
+    request.current = controller
     setLoadingHistory(true)
     setHistoryError('')
+    const recentAtRequest = useMatchStore.getState().recentBalls
     try {
-      const result = await fetchBallsBefore(view.match.matchId, firstLoadedSeq)
-      prependHistoryBalls(result.balls, result.hasMore)
+      const result = await fetchBallsBefore(matchId, before, 60, { signal: controller.signal })
+      if (!controller.signal.aborted) {
+        prependHistoryBalls(matchId, [...result.balls, ...recentAtRequest], result.hasMore)
+      }
     } catch (error) {
-      setHistoryError(getApiErrorMessage(error))
+      if (!controller.signal.aborted) setHistoryError(getApiErrorMessage(error))
     } finally {
-      setLoadingHistory(false)
+      if (request.current === controller) {
+        request.current = null
+        if (!controller.signal.aborted) setLoadingHistory(false)
+      }
     }
   }
 
-  async function toggleHistory() {
-    const nextExpanded = !expanded
-    setExpanded(nextExpanded)
-    if (nextExpanded && historyHasMore === null) await loadOlder()
+  function toggleHistory() {
+    if (expanded) {
+      request.current?.abort()
+      request.current = null
+      setLoadingHistory(false)
+      setHistoryError('')
+      useMatchStore.getState().resetHistory()
+    } else if (canLoadOlder) {
+      void loadOlder()
+    }
+    setExpanded(!expanded)
   }
+
+  if (!match) return null
 
   return (
     <SectionCard
@@ -144,11 +167,24 @@ export function CommentaryFeed({ className }) {
           ))}
         </div>
       )}
+      {expanded && hasHistoryGap && (
+        <button
+          type="button"
+          className="btn btn-secondary mt-4 w-full"
+          disabled={loadingHistory}
+          onClick={() => {
+            useMatchStore.getState().resetHistory()
+            void loadOlder(recentBalls[0]?.seq)
+          }}
+        >
+          Return to recent commentary
+        </button>
+      )}
       {expanded && canLoadOlder && (
         <button
           type="button"
           className="btn btn-secondary mt-4 w-full"
-          onClick={loadOlder}
+          onClick={() => void loadOlder()}
           disabled={loadingHistory}
           aria-busy={loadingHistory}
         >

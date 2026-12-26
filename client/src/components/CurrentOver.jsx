@@ -11,7 +11,7 @@ function deliveryTone(value) {
 }
 
 export function CurrentOver({ className }) {
-  const view = useMatchView()
+  const view = useMatchView({ includeDeliveries: true })
   if (!view) return null
 
   const deliveries = view.currentOver.deliveries

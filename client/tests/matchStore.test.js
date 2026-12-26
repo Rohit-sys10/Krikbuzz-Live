@@ -172,3 +172,67 @@ describe('match store WebSocket application', () => {
     expect(useMatchStore.getState().leaderboardRefreshRevision).toBe(1)
   })
 })
+
+describe('commentary reconciliation', () => {
+  const pending = (seq, cycle = 1) => ({
+    ...ball(seq), cycle, commentary: 'Recorded delivery.',
+    commentarySource: 'template', commentaryStatus: 'pending',
+  })
+  const ai = (ballSeq, cycle = 1) => ({
+    matchId: 'demo', cycle, ballSeq, commentary: 'AI-selected delivery wording.',
+    commentarySource: 'ai', commentaryStatus: 'completed', totalRuns: 99,
+  })
+
+  it('merges a batch once by match, cycle and sequence without changing score, outcomes or count', () => {
+    const store = useMatchStore.getState()
+    store.applyLiveBallEvent(pending(1))
+    store.applyLiveBallEvent(pending(2))
+    const before = useMatchStore.getState()
+    store.applyCommentary({
+      type: 'commentary-batch', matchId: 'demo', updates: [
+        ai(1, 2), ai(1), { ...ai(2), matchId: 'away' }, ai(3),
+      ],
+    })
+    const after = useMatchStore.getState()
+    expect(after.currentMatch).toBe(before.currentMatch)
+    expect(after.lastAppliedSeq).toBe(before.lastAppliedSeq)
+    expect(after.recentBalls).toHaveLength(2)
+    expect(after.recentBalls[0]).toMatchObject({ commentaryStatus: 'completed', totalRuns: 1 })
+    expect(after.recentBalls[0].scoreAfter).toBe(before.recentBalls[0].scoreAfter)
+    expect(after.recentBalls[1]).toBe(before.recentBalls[1])
+    store.applyCommentary(ai(1))
+    expect(useMatchStore.getState()).toBe(after)
+    store.applyLiveBallEvent(pending(3))
+    expect(useMatchStore.getState().recentBalls.at(-1).commentaryStatus).toBe('completed')
+  })
+
+  it('reconciles archived and live REST pages with in-flight socket updates without duplicate balls', () => {
+    const store = useMatchStore.getState()
+    store.applyBalls([pending(4), pending(5)])
+    store.applyCommentary(ai(2))
+    const archivedFallback = { ...pending(1), commentaryStatus: 'fallback' }
+    store.prependHistoryBalls('demo', [archivedFallback, pending(2), pending(3), pending(4)], false)
+    store.applyBalls([pending(1), { ...pending(4), ...ai(4) }, pending(5)])
+    store.prependHistoryBalls('demo', [pending(1), pending(2), pending(3), pending(4)], false)
+    const state = useMatchStore.getState()
+    expect([...state.historyBalls, ...state.recentBalls].map(({ seq, commentaryStatus }) =>
+      [seq, commentaryStatus])).toEqual([
+      [1, 'fallback'], [2, 'completed'], [3, 'pending'], [4, 'completed'], [5, 'pending'],
+    ])
+  })
+
+  it('bounds history while letting the cursor reach older archive pages', () => {
+    const store = useMatchStore.getState()
+    store.applyBalls(Array.from({ length: 60 }, (_, index) => pending(index + 301)))
+    for (const start of [241, 181, 121, 61, 1]) {
+      store.prependHistoryBalls('demo', Array.from({ length: 60 }, (_, index) => pending(start + index)), start > 1)
+    }
+    const state = useMatchStore.getState()
+    expect(state.recentBalls).toHaveLength(60)
+    expect(state.historyBalls).toHaveLength(240)
+    expect(state.historyBalls[0].seq).toBe(1)
+    expect(state.historyHasMore).toBe(false)
+    store.prependHistoryBalls('away', [], true)
+    expect(useMatchStore.getState()).toBe(state)
+  })
+})

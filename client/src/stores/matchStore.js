@@ -1,6 +1,8 @@
 import { create } from 'zustand'
+import { commentaryKey, mergeCommentary, mergeStoredBall, validCommentaryUpdate } from '../utils/commentary.js'
 
 export const MAX_RECENT_BALLS = 60
+const MAX_HISTORY_BALLS = 240
 
 function formatOvers(legalBalls = 0) {
   return `${Math.floor(legalBalls / 6)}.${legalBalls % 6}`
@@ -11,18 +13,18 @@ function mergeScoreboard(current, scoreboard) {
   return { ...current, ...scoreboard, overs: scoreboard.overs ?? formatOvers(scoreboard.legalBalls ?? current.legalBalls) }
 }
 
-function terminalCommentary(ball) {
-  return ball?.commentaryStatus === 'completed' || ball?.commentaryStatus === 'fallback'
+function getBallCommentary(updates, ball) {
+  return updates.get(commentaryKey({ matchId: ball.matchId, cycle: ball.cycle, ballSeq: ball.seq }))
 }
 
-function mergeCommentary(ball, update) {
-  if (ball.cycle !== update?.cycle || terminalCommentary(ball)) return ball
-  const { commentary, commentarySource, commentaryStatus } = update
-  return { ...ball, commentary, commentarySource, commentaryStatus }
-}
-
-function mergeReplayBall(existing, ball) {
-  return terminalCommentary(existing) ? mergeCommentary(ball, existing) : ball
+function updateBallList(balls, updates) {
+  let changed = false
+  const merged = balls.map((ball) => {
+    const next = mergeCommentary(ball, getBallCommentary(updates, ball))
+    changed ||= next !== ball
+    return next
+  })
+  return changed ? merged : balls
 }
 
 export const useMatchStore = create((set, get) => ({
@@ -161,19 +163,22 @@ export const useMatchStore = create((set, get) => ({
       }
 
       const currentMatch = mergeScoreboard(state.currentMatch, event.scoreboard)
-      const bySequence = new Map(
-        state.recentBalls.map((ball) => [`${ball.matchId}:${ball.seq}`, ball]),
-      )
-      const commentary = state.commentaryUpdates.find(({ ballSeq }) => ballSeq === event.seq)
-      bySequence.set(`${event.matchId}:${event.seq}`, mergeCommentary(event, commentary))
-      const recentBalls = [...bySequence.values()]
-        .sort((left, right) => left.seq - right.seq)
-        .slice(-MAX_RECENT_BALLS)
+      // Bootstrap can already have fetched this delivery before its socket event arrives.
+      const bySequence = new Map(state.recentBalls.map((ball) => [ball.seq, ball]))
+      const stored = bySequence.get(event.seq)
+      const commentary = state.commentaryUpdates.find((update) =>
+        update.ballSeq === event.seq && update.cycle === event.cycle)
+      bySequence.set(event.seq, mergeCommentary(mergeStoredBall(stored, event), commentary))
+      const recentBalls = [...bySequence.values()].sort((a, b) => a.seq - b.seq).slice(-MAX_RECENT_BALLS)
+      const historyBalls = state.historyBalls
+      const displaced = state.recentBalls.filter((ball) => ball.seq < recentBalls[0].seq)
+      const canExtendHistory = displaced.length > 0 && historyBalls.at(-1)?.seq === displaced[0].seq - 1 &&
+        historyBalls.length + displaced.length <= MAX_HISTORY_BALLS
 
       return {
         currentMatch,
         recentBalls,
-        commentaryUpdates: state.commentaryUpdates.filter(({ ballSeq }) => ballSeq > event.seq),
+        ...(canExtendHistory && { historyBalls: [...historyBalls, ...displaced] }),
         lastAppliedSeq: event.seq,
         syncStatus: 'live',
         isSyncing: false,
@@ -184,63 +189,90 @@ export const useMatchStore = create((set, get) => ({
     return gap
   },
 
-  applyCommentary(update) {
-    if (!terminalCommentary(update) || (update.commentaryStatus === 'completed') !== (update.commentarySource === 'ai') ||
-        !['template', 'ai'].includes(update.commentarySource) ||
-        !Number.isSafeInteger(update.ballSeq) || update.ballSeq < 1 || !Number.isSafeInteger(update.cycle) ||
-        typeof update.commentary !== 'string' || !update.commentary.length || update.commentary.length > 160) return
+  applyCommentary(event) {
+    const incoming = event?.type === 'commentary-batch'
+      ? (Array.isArray(event.updates) ? event.updates : [])
+        .filter((entry) => entry && (entry.matchId == null || entry.matchId === event.matchId) &&
+          (event.cycle == null || entry.cycle == null || entry.cycle === event.cycle))
+        .map((entry) => ({ ...entry, matchId: event.matchId, cycle: entry.cycle ?? event.cycle }))
+      : [event]
+
     set((state) => {
-      if (update.matchId !== state.activeMatchId) return state
-      const apply = (ball) => ball.seq === update.ballSeq ? mergeCommentary(ball, update) : ball
-      if (update.ballSeq > state.lastAppliedSeq && !state.recentBalls.some(({ seq }) => seq === update.ballSeq)) {
-        if (state.commentaryUpdates.some(({ ballSeq }) => ballSeq === update.ballSeq)) return state
-        return { commentaryUpdates: [...state.commentaryUpdates, update].slice(-MAX_RECENT_BALLS) }
+      const updates = new Map()
+      for (const update of incoming) {
+        if (update?.matchId !== state.activeMatchId || !validCommentaryUpdate(update)) continue
+        const key = commentaryKey(update)
+        if (!updates.has(key)) updates.set(key, update)
       }
-      return { recentBalls: state.recentBalls.map(apply), historyBalls: state.historyBalls.map(apply) }
+      if (!updates.size) return state
+      const recentBalls = updateBallList(state.recentBalls, updates)
+      const historyBalls = updateBallList(state.historyBalls, updates)
+      const known = new Map(state.commentaryUpdates.map((update) => [commentaryKey(update), update]))
+      const previousSize = known.size
+      for (const [key, update] of updates) {
+        // Keep a short buffer for deliveries and REST pages already in flight.
+        if (!known.has(key)) known.set(key, update)
+      }
+      if (known.size === previousSize && recentBalls === state.recentBalls &&
+          historyBalls === state.historyBalls) return state
+      return {
+        recentBalls,
+        historyBalls,
+        commentaryUpdates: known.size === previousSize
+          ? state.commentaryUpdates : [...known.values()].slice(-MAX_RECENT_BALLS),
+      }
     })
   },
 
   applyBalls(incoming) {
     set((state) => {
-      const bySequence = new Map(
-        state.recentBalls.map((ball) => [`${ball.matchId}:${ball.seq}`, ball]),
-      )
+      const recent = new Map(state.recentBalls.map((ball) => [ball.seq, ball]))
+      const older = new Map(state.historyBalls.map((ball) => [ball.seq, ball]))
+      const updates = new Map(state.commentaryUpdates.map((update) => [commentaryKey(update), update]))
       for (const ball of incoming) {
-        if (ball.matchId === state.activeMatchId) {
-          const key = `${ball.matchId}:${ball.seq}`
-          const update = state.commentaryUpdates.find(({ ballSeq }) => ballSeq === ball.seq)
-          bySequence.set(key, mergeCommentary(mergeReplayBall(bySequence.get(key), ball), update))
-        }
+        if (ball.matchId !== state.activeMatchId) continue
+        const target = older.has(ball.seq) ? older : recent
+        const merged = mergeStoredBall(target.get(ball.seq), ball)
+        target.set(ball.seq, mergeCommentary(merged, getBallCommentary(updates, ball)))
       }
-      const recentBalls = [...bySequence.values()]
-        .sort((left, right) => left.seq - right.seq)
-        .slice(-MAX_RECENT_BALLS)
-      return recentBalls.length === state.recentBalls.length &&
-        recentBalls.every((ball, index) => ball === state.recentBalls[index])
-        ? state
-        : { recentBalls }
+      const recentBalls = [...recent.values()].sort((a, b) => a.seq - b.seq).slice(-MAX_RECENT_BALLS)
+      const historyBalls = [...older.values()]
+      const changes = {
+        ...(recentBalls.length !== state.recentBalls.length ||
+          recentBalls.some((ball, index) => ball !== state.recentBalls[index]) ? { recentBalls } : {}),
+        ...(historyBalls.some((ball, index) => ball !== state.historyBalls[index]) ? { historyBalls } : {}),
+      }
+      return Object.keys(changes).length ? changes : state
     })
   },
 
-  prependHistoryBalls(incoming, hasMore) {
+  prependHistoryBalls(matchId, incoming, hasMore) {
     set((state) => {
-      const bySequence = new Map(
-        [...state.historyBalls, ...state.recentBalls].map((ball) => [
-          `${ball.matchId}:${ball.seq}`,
-          ball,
-        ]),
-      )
+      if (matchId !== state.activeMatchId) return state
+      const recent = new Map(state.recentBalls.map((ball) => [ball.seq, ball]))
+      const older = new Map(state.historyBalls.map((ball) => [ball.seq, ball]))
+      const updates = new Map(state.commentaryUpdates.map((update) => [commentaryKey(update), update]))
       for (const ball of incoming) {
-        if (ball.matchId === state.activeMatchId) {
-          const key = `${ball.matchId}:${ball.seq}`
-          bySequence.set(key, mergeReplayBall(bySequence.get(key), ball))
-        }
+        if (ball.matchId !== matchId) continue
+        const target = recent.has(ball.seq) ? recent : older
+        const merged = mergeStoredBall(target.get(ball.seq), ball)
+        target.set(ball.seq, mergeCommentary(merged, getBallCommentary(updates, ball)))
       }
-      const historyBalls = [...bySequence.values()]
-        .filter((ball) => ball.seq < (state.recentBalls[0]?.seq ?? Number.MAX_SAFE_INTEGER))
-        .sort((left, right) => left.seq - right.seq)
-      return { historyBalls, historyHasMore: hasMore }
+      const recentBalls = [...recent.values()]
+      const historyBalls = [...older.values()]
+        .filter((ball) => ball.seq < (recentBalls[0]?.seq ?? Infinity))
+        .sort((a, b) => a.seq - b.seq)
+        .slice(0, MAX_HISTORY_BALLS)
+      return {
+        ...(recentBalls.some((ball, index) => ball !== state.recentBalls[index]) ? { recentBalls } : {}),
+        historyBalls,
+        historyHasMore: hasMore,
+      }
     })
+  },
+
+  resetHistory() {
+    set({ historyBalls: [], historyHasMore: null })
   },
 
   setSimulatorStatus(simulatorStatus) {

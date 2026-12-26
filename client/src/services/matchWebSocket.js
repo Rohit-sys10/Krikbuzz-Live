@@ -37,7 +37,7 @@ export function createMatchWebSocket({
       else if (event.type === 'leaderboard') onLeaderboard?.(event)
       else if (event.type === 'prediction-window') onPredictionWindow?.(event)
       else if (event.type === 'chat') onChat?.(event)
-      else if (event.type === 'commentary') onCommentary?.(event)
+      else if (event.type === 'commentary' || event.type === 'commentary-batch') onCommentary?.(event)
     } catch (error) {
       onError?.(error)
     }
