@@ -35,7 +35,7 @@ async function start() {
   if (closing) return
   await assertTransactionSupport()
   if (closing) return
-  await initializeDemoMatch()
+  const demo = await initializeDemoMatch()
   if (closing) return
   const recoveredPredictions = await recoverPendingPredictionSettlements()
   if (closing) return
@@ -46,7 +46,7 @@ async function start() {
   }
   archiveService = startBallArchiveService()
   commentary.start()
-  if (simulator.start()) {
+  if (simulator.start({ restoreManualPause: demo.simulatorManuallyPaused })) {
     const state = simulator.status()
     console.log(
       `[simulator] Demo delivery loop ${state.paused ? `paused (${state.pauseReason})` : 'enabled'} (${env.simulatorIntervalMs} ms interval).`,

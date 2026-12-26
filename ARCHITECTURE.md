@@ -122,10 +122,11 @@ identifiers, a batting order and bowling-style metadata.
 
 `validators/match.validator.js` validates normalized public match IDs, `since`, bounded history
 cursors, and viewer IDs. `SIMULATOR_ENABLED`, `SIMULATOR_INTERVAL_MS` (default 2500),
-development-only `SIMULATOR_MANUAL_CONTROLS`, `SIMULATOR_START_PAUSED`, `SIMULATOR_IDLE_PAUSE`,
+`SIMULATOR_MANUAL_CONTROLS`, `SIMULATOR_START_PAUSED`, `SIMULATOR_IDLE_PAUSE`,
 `BALL_ARCHIVE_ENABLED` (default false), `BALL_RETENTION_HOURS` (default 24) and
 `BALL_ARCHIVE_INTERVAL_MS` are validated in `config/env.js`. Production/competition mode forces the
-simulator on and disables idle pause and manual controls; test mode disables automatic simulation.
+simulator on by default and disables idle pause. Administrative controls require production opt-in,
+and an explicitly persisted manual pause survives startup. Test mode disables automatic simulation.
 The match REST routes are described in section 5. The attached native `ws` transport publishes
 committed live ball events and replays historical deliveries using the persisted sequence cursor.
 
@@ -318,9 +319,9 @@ scoring logic or access models directly from route handlers.
 | `GET /api/matches/:id/balls/history?before=&limit=` | Implemented; bounded older-history page `{ balls, hasMore }`; reads live and archived records in sequence order. |
 | `POST /api/matches/:id/viewers`                    | Implemented; public stable viewer heartbeat for development idle-pause tracking; production is a no-op. |
 | `GET /api/matches/:id/simulator`                   | Implemented; administrator-only simulator status. |
-| `POST /api/matches/:id/simulator/pause` / `resume` | Implemented; administrator-only development controls; disabled in production/competition mode. |
+| `POST /api/matches/:id/simulator/pause` / `resume` | Administrator-only controls. Production requires explicit opt-in. Manual pause persists on the demo Match. |
 | `GET /api/matches/:id/storage`                     | Implemented; administrator-only on-demand database/ball storage and bounded gzip report. |
-| `POST /api/matches/:id/simulate`                   | Implemented; Bearer auth + database role check; one generated delivery through the serialized simulator and transactional match service; disabled in production/competition mode. |
+| `POST /api/matches/:id/simulate`                   | Administrator-only. One generated delivery through the serialized simulator and transactional match service while automatic simulation is stopped. |
 | `POST /api/matches/:id/predictions`                 | Fan Bearer auth. Body `{ cycle?, innings, over, bucket }`. A supplied cycle must match the persisted window within the submission transaction. |
 | `GET /api/matches/:id/predictions`                  | Implemented; fan Bearer auth; returns only the caller's persisted predictions. |
 | `GET /api/matches/:id/leaderboard`                  | Implemented; public all-cycle aggregate with deterministic ties and privacy-safe fan projection. |
@@ -427,9 +428,8 @@ App.jsx: restoreSession() once + one app-level useMatchSync()
   expanded, with a 240-delivery older-history cap and 60 recent deliveries. Pending and template
   summaries have distinct presentation from persisted AI-selected wording.
 - **Admin controls** (`components/AdminControls.jsx`) use the shared Axios client for simulator
-  status, development-only pause/resume and controlled delivery. Pause/resume status is reflected in
-  the authoritative match store; backend role checks and competition-mode restrictions are
-  authoritative.
+  status, opt-in pause/resume and controlled delivery. WebSocket status events update the match
+  store. Backend role checks and the configured capability govern command availability.
 - **Prediction UI** (`components/PredictionCard.jsx`) fetches authenticated predictions using the
   active tab's session, submits only for the server-provided window, and restores pending/settled/
   void results after refresh or WebSocket reconnect. `MiniLeaderboard` fetches public rankings and

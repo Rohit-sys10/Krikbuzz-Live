@@ -147,7 +147,7 @@ of uploading a local `.env`: Render receives backend variables (`NODE_ENV`,
 | `CLIENT_URL` | Comma-separated exact browser origins. Development defaults to `http://localhost:5173`. Production allows only configured HTTPS origins. |
 | `SIMULATOR_ENABLED` | Enables automatic deliveries in development; defaults to `true`. Production/competition mode always enables the simulator; test mode always disables it. |
 | `SIMULATOR_INTERVAL_MS` | Automatic simulator target interval from 1–3000 ms; defaults to `2500`. |
-| `SIMULATOR_MANUAL_CONTROLS` | Development-only administrator pause/resume and one-delivery controls; defaults to `true`. |
+| `SIMULATOR_MANUAL_CONTROLS` | Administrator pause/resume and one-delivery controls. Defaults to `true` in development and `false` in production. |
 | `SIMULATOR_START_PAUSED` | Start the development simulator paused; defaults to `false`. A configured pause requires explicit administrator resume. |
 | `SIMULATOR_IDLE_PAUSE` | Legacy setting. Runtime keeps automatic idle pause disabled. |
 | `DEMO_MAX_OVERS` | Legal-ball limit is six times this per-innings over count; defaults to `5`. |
@@ -163,8 +163,9 @@ sessions reset whenever the backend restarts. Production refuses to start withou
 `MONGODB_URI` and `JWT_SECRET`. Vite only exposes names beginning with `VITE_`; keep all credentials
 and other backend settings server-side. Test mode forces automatic simulation off. The server
 connects to MongoDB, verifies transaction support, idempotently initializes the `demo` match, and
-then starts the automatic loop. Production is competition mode: the loop always runs, idle pause is
-disabled, and manual simulator controls return `403`. Development controls are configurable. The viewer endpoint remains available, and explicit pause/resume preserves match and sequence state. Each tick waits for the previous operation and targets one
+then starts the automatic loop unless the demo has a persisted manual pause. Production disables
+idle pause and requires explicit opt-in for manual controls. The viewer endpoint remains available,
+and explicit pause/resume preserves match and sequence state. Each tick waits for the previous operation and targets one
 delivery per configured interval. Graceful shutdown drains in-flight simulation and archival work
 before closing the database.
 
@@ -194,20 +195,21 @@ cd server && npm test
 cd ../client && npm test && npm run build
 ```
 
-Run the 50-client concurrency script only against an isolated local or explicitly authorized test
-server. It does not create a simulator and does not target public or production hosts:
+Run the 50-client benchmark from the server package. It starts its own loopback server and temporary
+MongoDB replica set. The workload uses 14 deterministic demo balls at a 2.5-second cadence,
+10 planned reconnects, one match-isolation probe and an asynchronous mock commentary provider.
 
 ```bash
 cd server
-WS_LOAD_TEST=true API_TEST_URL=http://127.0.0.1:5000/api \
-WS_TEST_URL=ws://127.0.0.1:5000/ws npm run test:ws-load
+npm run test:ws-load
 ```
 
-The script tracks duplicates, missing and out-of-order sequences, reconnection replay and
-`publishedAtMs`-based end-to-end latency for every client. It reports minimum, average, p95, p99,
-maximum and violations over 1000 ms. Do not interpret an average or p95 alone as acceptance:
-any individual delivery over one second is reported. Production WebSocket hosting must support
-long-lived upgrade connections and should run exactly one simulator-owning backend instance.
+The script reports p50, p95, p99 and maximum for post-commit delivery, transaction and match
+computation, and simulator invocation to client receipt. It checks the one-second target for
+every expected live receipt, the three-second publication cadence, sequence and room integrity,
+replay overlap, and socket cleanup. Its CPU and memory readings cover the Node process.
+The loopback run measures local behavior. Production should use exactly one simulator-owning
+backend instance.
 
 ## API reference (implemented)
 
@@ -300,10 +302,12 @@ viewer tracking is a no-op.
 ### Simulator status and controls
 
 `GET /api/matches/:id/simulator`, `POST /api/matches/:id/simulator/pause`, and
-`POST /api/matches/:id/simulator/resume` require an administrator. Pause/resume are development-only
-and return `403 SIMULATOR_CONTROLS_DISABLED` when disabled by configuration or in competition mode.
-Manual pause is never auto-resumed by viewer activity. The existing
-`POST /api/matches/:id/simulate` endpoint is also disabled in competition mode.
+`POST /api/matches/:id/simulator/resume` require an administrator. On Render, set
+`SIMULATOR_MANUAL_CONTROLS=true` and keep `NODE_ENV=production`. Mutations return
+`403 SIMULATOR_CONTROLS_DISABLED` when controls are disabled. While automatic simulation is
+running, a manual delivery returns `409`. Conflicting commands also return `409`.
+A confirmed manual pause survives backend restarts and remains in effect until an administrator
+resumes it. Use pause for temporary maintenance and resume before the competition needs live play.
 
 ### `GET /api/matches/:id/storage`
 

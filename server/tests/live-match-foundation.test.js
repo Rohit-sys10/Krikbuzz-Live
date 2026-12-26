@@ -111,6 +111,17 @@ describe('live match configuration', () => {
     expect(createRuntimeConfig(envSchema.parse({}), 'test-secret').clientUrls)
       .toEqual(['http://localhost:5173'])
   })
+
+  it.each(['true', 'false'])('requires explicit production controls opt-in (%s)', (value) => {
+    const config = createRuntimeConfig(envSchema.parse({
+      NODE_ENV: 'production',
+      MONGODB_URI: 'mongodb://localhost:27017/test',
+      JWT_SECRET: 'production-secret-with-at-least-32-characters',
+      SIMULATOR_MANUAL_CONTROLS: value,
+    }), 'test-secret')
+    expect(config.simulatorManualControlsEnabled).toBe(value === 'true')
+    expect(config.simulatorControlRequestsEnabled).toBe(value === 'true')
+  })
 })
 
 describe('demo team data', () => {

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Pause, Play, ShieldCheck } from 'lucide-react'
 import {
+  fetchMatches,
   fetchSimulatorStatus,
   pauseSimulator,
   resumeSimulator,
@@ -17,17 +18,19 @@ export function AdminControls({ user, className }) {
   const setSimulatorStatus = useMatchStore((state) => state.setSimulatorStatus)
   const applySnapshot = useMatchStore((state) => state.applySnapshot)
   const applyLiveBallEvent = useMatchStore((state) => state.applyLiveBallEvent)
-  const [isSimulating, setIsSimulating] = useState(false)
-  const manualSimulationInFlight = useRef(false)
-  const [isToggling, setIsToggling] = useState(false)
+  const [operation, setOperation] = useState(null)
+  const inFlight = useRef(false)
+  const [needsRefresh, setNeedsRefresh] = useState(false)
+  const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
 
   useEffect(() => {
     let active = true
     if (!match) return undefined
+    const previous = useMatchStore.getState().simulatorStatus
     fetchSimulatorStatus(match.matchId)
       .then((status) => {
-        if (active) setSimulatorStatus(status)
+        if (active && useMatchStore.getState().simulatorStatus === previous) setSimulatorStatus(status)
       })
       .catch((requestError) => {
         if (active) setError(getApiErrorMessage(requestError))
@@ -39,36 +42,58 @@ export function AdminControls({ user, className }) {
 
   if (user?.role !== 'admin') return null
 
-  async function handleToggleSimulator() {
-    if (!match || isToggling || !simulatorStatus?.manualControlsEnabled) return
-    setIsToggling(true)
-    setError('')
-    try {
-      const nextStatus = simulatorStatus.paused
-        ? await resumeSimulator(match.matchId)
-        : await pauseSimulator(match.matchId)
-      setSimulatorStatus(nextStatus)
-    } catch (requestError) {
-      setError(getApiErrorMessage(requestError))
-    } finally {
-      setIsToggling(false)
-    }
+  const controlsBusy = Boolean(operation || simulatorStatus?.controlPending || needsRefresh)
+  const canSimulate = Boolean(simulatorStatus && (simulatorStatus.paused || !simulatorStatus.enabled))
+
+  async function reconcile() {
+    const previous = useMatchStore.getState().simulatorStatus
+    const status = await fetchSimulatorStatus(match.matchId)
+    const latest = useMatchStore.getState().simulatorStatus
+    if (latest === previous) setSimulatorStatus(status)
+    if (status.controlPending || (latest !== previous && latest?.controlPending)) return
+    const matches = await fetchMatches()
+    const snapshot = matches.find((candidate) => candidate.matchId === match.matchId)
+    if (!snapshot) throw new Error('The match snapshot is unavailable.')
+    applySnapshot(snapshot)
+    setNeedsRefresh(false)
+    return snapshot
   }
 
-  async function handleSimulate() {
-    if (!match || isSimulating || manualSimulationInFlight.current || !simulatorStatus?.manualControlsEnabled) return
-    manualSimulationInFlight.current = true
-    setIsSimulating(true)
+  async function handleOperation(action) {
+    if (!match || inFlight.current || (action !== 'refresh' &&
+      (controlsBusy || !simulatorStatus?.manualControlsEnabled || (action === 'simulate' && !canSimulate)))) return
+    inFlight.current = true
+    setOperation(action)
     setError('')
+    setNotice('')
     try {
-      const result = await simulateDelivery(match.matchId)
-      applySnapshot(result.scoreboard)
-      applyLiveBallEvent({ ...result.event, type: 'ball', scoreboard: result.scoreboard })
+      if (action === 'refresh') {
+        await reconcile()
+      } else if (action === 'simulate') {
+        const result = await simulateDelivery(match.matchId)
+        applySnapshot(result.scoreboard)
+        applyLiveBallEvent({ ...result.event, type: 'ball', scoreboard: result.scoreboard })
+        setNotice(`Delivery ${result.event.seq} committed.`)
+      } else {
+        const execute = action === 'pause' ? pauseSimulator : resumeSimulator
+        const status = await execute(match.matchId)
+        setSimulatorStatus(status)
+        setNotice(status.paused ? 'Simulator paused.' : 'Simulator resumed.')
+      }
     } catch (requestError) {
       setError(getApiErrorMessage(requestError))
+      setNeedsRefresh(true)
+      if (action !== 'refresh') {
+        try {
+          const snapshot = await reconcile()
+          if (action === 'simulate' && snapshot?.lastSeq > match.lastSeq) {
+            setNotice(`The scoreboard advanced to delivery ${snapshot.lastSeq}. Check it before submitting again.`)
+          }
+        } catch { /* Keep controls locked until the next status check. */ }
+      }
     } finally {
-      manualSimulationInFlight.current = false
-      setIsSimulating(false)
+      inFlight.current = false
+      setOperation(null)
     }
   }
 
@@ -82,11 +107,13 @@ export function AdminControls({ user, className }) {
         <div className="flex flex-wrap items-center justify-end gap-2">
           {simulatorStatus && (
             <StatusBadge tone={simulatorStatus.paused ? 'warning' : simulatorStatus.running ? 'primary' : 'neutral'}>
-              {simulatorStatus.paused
+              {simulatorStatus.controlPending
+                ? 'Processing'
+                : simulatorStatus.paused
                 ? `Paused · ${simulatorStatus.pauseReason}`
                 : simulatorStatus.running
                   ? 'Running'
-                  : 'Automatic simulation disabled'}
+                  : simulatorStatus.enabled ? 'Pause unconfirmed' : 'Automatic simulation disabled'}
             </StatusBadge>
           )}
           <StatusBadge tone="neutral">Admin only</StatusBadge>
@@ -120,22 +147,22 @@ export function AdminControls({ user, className }) {
                 <button
                   type="button"
                   className="btn btn-secondary"
-                  onClick={handleToggleSimulator}
-                  disabled={!match || isToggling}
-                  aria-busy={isToggling}
+                  onClick={() => handleOperation(simulatorStatus.paused ? 'resume' : 'pause')}
+                  disabled={!match || controlsBusy}
+                  aria-busy={operation === 'pause' || operation === 'resume'}
                 >
                   {simulatorStatus.paused ? <Play size={16} aria-hidden="true" /> : <Pause size={16} aria-hidden="true" />}
-                  {isToggling ? 'Updating…' : simulatorStatus.paused ? 'Resume simulator' : 'Pause simulator'}
+                  {operation === 'pause' || operation === 'resume' ? 'Updating…' : simulatorStatus.paused ? 'Resume simulator' : 'Pause simulator'}
                 </button>
               )}
               <button
                 type="button"
                 className="btn btn-primary"
-                onClick={handleSimulate}
-                disabled={!match || isSimulating}
-                aria-busy={isSimulating}
+                onClick={() => handleOperation('simulate')}
+                disabled={!match || controlsBusy || !canSimulate}
+                aria-busy={operation === 'simulate'}
               >
-                {isSimulating ? 'Simulating…' : 'Simulate one delivery'}
+                {operation === 'simulate' ? 'Simulating…' : 'Simulate one delivery'}
               </button>
             </div>
           ) : simulatorStatus ? (
@@ -143,6 +170,13 @@ export function AdminControls({ user, className }) {
               Manual simulator controls are disabled by the server configuration.
             </p>
           ) : null}
+          {needsRefresh && (
+            <button type="button" className="btn btn-secondary mt-3"
+              disabled={!match || Boolean(operation)} onClick={() => handleOperation('refresh')}>
+              Refresh simulator status
+            </button>
+          )}
+          {notice && <p className="mt-3 text-sm text-muted" role="status">{notice}</p>}
           {error && <p className="mt-3 text-sm text-danger" role="alert">{error}</p>}
         </div>
       </div>

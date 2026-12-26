@@ -40,7 +40,7 @@ export const envSchema = z
     }, 'CLIENT_URL must contain comma-separated HTTP(S) origins without paths or credentials.').optional(),
     SIMULATOR_ENABLED: z.enum(['true', 'false']).default('true').transform((value) => value === 'true'),
     SIMULATOR_INTERVAL_MS: z.coerce.number().int().min(1).max(3000).default(2500),
-    SIMULATOR_MANUAL_CONTROLS: z.enum(['true', 'false']).default('true').transform((value) => value === 'true'),
+    SIMULATOR_MANUAL_CONTROLS: z.enum(['true', 'false']).optional(),
     SIMULATOR_START_PAUSED: z.enum(['true', 'false']).default('false').transform((value) => value === 'true'),
     SIMULATOR_IDLE_PAUSE: z.enum(['true', 'false']).default('true').transform((value) => value === 'true'),
     BALL_ARCHIVE_ENABLED: z.enum(['true', 'false']).default('false').transform((value) => value === 'true'),
@@ -49,6 +49,12 @@ export const envSchema = z
     BALL_ARCHIVE_INTERVAL_MS: z.coerce.number().int().min(60000).max(86400000).default(900000),
     DEMO_MAX_OVERS: z.coerce.number().int().min(1).max(100).default(5),
   })
+  .transform((value) => ({
+    ...value,
+    SIMULATOR_MANUAL_CONTROLS: value.SIMULATOR_MANUAL_CONTROLS === undefined
+      ? value.NODE_ENV === 'development'
+      : value.SIMULATOR_MANUAL_CONTROLS === 'true',
+  }))
   .superRefine((value, ctx) => {
     if (value.NODE_ENV !== 'production') return
     if (!value.MONGODB_URI) {
@@ -109,11 +115,10 @@ export function createRuntimeConfig(data, jwtSecret) {
     simulatorIntervalMs: data.SIMULATOR_INTERVAL_MS,
     simulatorStartPaused: data.NODE_ENV === 'development' && data.SIMULATOR_START_PAUSED,
     simulatorIdlePauseEnabled: false,
-    simulatorManualControlsEnabled:
-      data.NODE_ENV === 'development' && data.SIMULATOR_MANUAL_CONTROLS,
+    simulatorManualControlsEnabled: data.SIMULATOR_MANUAL_CONTROLS,
     simulatorControlRequestsEnabled:
       data.NODE_ENV === 'test' ||
-      (data.NODE_ENV === 'development' && data.SIMULATOR_MANUAL_CONTROLS),
+      data.SIMULATOR_MANUAL_CONTROLS,
     ballArchiveEnabled: data.NODE_ENV !== 'test' && data.BALL_ARCHIVE_ENABLED,
     ballCommentaryEnabled: data.AI_BALL_COMMENTARY_ENABLED,
     ballRetentionHours: data.BALL_RETENTION_HOURS,

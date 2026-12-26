@@ -4,7 +4,6 @@ import { getMatchById, listBallsAfter, listBallsBefore, listMatches } from '../s
 import { simulator } from '../services/simulator.service.js'
 import { calculateRunRate, formatOvers } from '../utils/cricket.utils.js'
 import { HttpError } from '../utils/HttpError.js'
-import { broadcastMatchEvent } from '../services/websocket.service.js'
 import { publicCommentary } from '../services/commentaryFacts.js'
 
 function publicPlayerStats(stats = []) {
@@ -161,13 +160,8 @@ export async function pauseSimulator(req, res) {
   if (!match) {
     throw new HttpError(404, 'MATCH_NOT_FOUND', 'The requested match was not found.')
   }
-  const status = await simulator.pause('manual')
-  broadcastMatchEvent(match.matchId, {
-    type: 'simulator',
-    matchId: match.matchId,
-    simulator: status,
-  })
-  res.json({ simulator: status })
+  await simulator.runAdminControl('pause', match.matchId)
+  res.json({ simulator: simulator.status() })
 }
 
 export async function resumeSimulator(req, res) {
@@ -176,13 +170,8 @@ export async function resumeSimulator(req, res) {
   if (!match) {
     throw new HttpError(404, 'MATCH_NOT_FOUND', 'The requested match was not found.')
   }
-  const status = simulator.resume()
-  broadcastMatchEvent(match.matchId, {
-    type: 'simulator',
-    matchId: match.matchId,
-    simulator: status,
-  })
-  res.json({ simulator: status })
+  await simulator.runAdminControl('resume', match.matchId)
+  res.json({ simulator: simulator.status() })
 }
 
 export async function getStorageReport(req, res) {
@@ -200,7 +189,7 @@ export async function simulateMatch(req, res) {
     throw new HttpError(404, 'MATCH_NOT_FOUND', 'The requested match was not found.')
   }
 
-  const result = await simulator.simulateOnce(match.matchId)
+  const result = await simulator.runAdminControl('simulate', match.matchId)
   res.json({
     event: publicBall(result.event),
     scoreboard: publicMatch(result.state),

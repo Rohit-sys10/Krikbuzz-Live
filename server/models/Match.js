@@ -176,6 +176,7 @@ const matchSchema = new mongoose.Schema(
     predictionWriteVersion: integerField({ defaultValue: 0 }),
     lastSeq: integerField({ defaultValue: 0 }),
     cycleStartSeq: { ...integerField({ min: 1 }), required: false },
+    simulatorManuallyPaused: { type: Boolean, default: false },
     maxOvers: integerField({ min: 1, defaultValue: 5 }),
     striker: { type: playerRefSchema, default: null },
     nonStriker: { type: playerRefSchema, default: null },

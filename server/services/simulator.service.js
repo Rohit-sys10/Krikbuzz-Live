@@ -1,5 +1,9 @@
 import { errorDiagnostic } from '../utils/errorDiagnostic.js'
 import { env } from '../config/env.js'
+import { Match } from '../models/Match.js'
+import { HttpError } from '../utils/HttpError.js'
+import { serializeMatchWrite } from './matchWrite.js'
+import { broadcastMatchEvent } from './websocket.service.js'
 import {
   advanceDemoCycle,
   getMatchById,
@@ -111,6 +115,9 @@ export function createSimulator({
   let idleTimer = null
   let inFlight = null
   let pauseReason = startPaused ? 'configured' : null
+  let manuallyPaused = false
+  let manualPauseUnconfirmed = false
+  let controlOperation = null
   const viewers = new Map()
   let startedAt = null
   let deliveryQueue = Promise.resolve()
@@ -224,9 +231,13 @@ export function createSimulator({
     }
   }
 
-  function start() {
+  function start({ restoreManualPause = false } = {}) {
     if (!enabled || stopping) return false
     if (started) return true
+    if (restoreManualPause) {
+      manuallyPaused = true
+      pauseReason = 'manual'
+    }
     started = true
     startedAt = now()
     if (pauseReason === null) {
@@ -288,15 +299,60 @@ export function createSimulator({
 
   function status() {
     pruneViewers()
+    const confirmedPause = manualPauseUnconfirmed && pauseReason === 'manual' ? null : pauseReason
     return {
       enabled,
       running,
-      paused: pauseReason !== null,
-      pauseReason,
+      paused: confirmedPause !== null,
+      pauseReason: confirmedPause,
       activeViewers: viewers.size,
       idlePauseEnabled,
       manualControlsEnabled: env.simulatorManualControlsEnabled,
+      controlPending: controlOperation !== null,
     }
+  }
+
+  function runAdminControl(action, matchId = 'demo') {
+    if (stopping || controlOperation) {
+      throw new HttpError(409, 'SIMULATOR_CONTROL_BUSY', 'A simulator operation is still in progress.')
+    }
+    if (action === 'simulate' && (running || manualPauseUnconfirmed)) {
+      throw new HttpError(409, 'SIMULATOR_RUNNING', 'Pause the simulator before simulating one delivery.')
+    }
+
+    function publishStatus() {
+      for (const id of new Set(['demo', matchId])) {
+        broadcastMatchEvent(id, { type: 'simulator', matchId: id, simulator: status() })
+      }
+    }
+
+    const operation = Promise.resolve().then(async () => {
+      if (action === 'simulate') return simulateOnce(matchId)
+      const shouldPause = action === 'pause'
+      if (shouldPause) {
+        manualPauseUnconfirmed = !manuallyPaused
+        await pause('manual')
+      }
+      if (manuallyPaused !== shouldPause || manualPauseUnconfirmed) {
+        await serializeMatchWrite('demo', async () => {
+          const result = await Match.updateOne(
+            { matchId: 'demo' },
+            { $set: { simulatorManuallyPaused: shouldPause } },
+            { writeConcern: { w: 'majority' } },
+          )
+          if (result.matchedCount !== 1) throw new Error('Demo match is unavailable for simulator controls.')
+        })
+        manuallyPaused = shouldPause
+        manualPauseUnconfirmed = false
+      }
+      if (!shouldPause) resume()
+    })
+    controlOperation = operation
+    publishStatus()
+    return operation.finally(() => {
+      controlOperation = null
+      publishStatus()
+    })
   }
 
   async function stop() {
@@ -304,6 +360,7 @@ export function createSimulator({
     stopping = true
     clearTimer()
     clearIdleTimer()
+    await controlOperation?.catch(() => {})
     await Promise.allSettled([...activeOperations])
     const task = inFlight
     if (task !== null) await task
@@ -319,6 +376,7 @@ export function createSimulator({
     registerViewer,
     status,
     simulateOnce,
+    runAdminControl,
     get isRunning() {
       return running
     },
