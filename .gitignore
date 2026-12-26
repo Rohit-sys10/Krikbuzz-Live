@@ -3,6 +3,7 @@ node_modules/
 
 # Local AI project context
 AGENTS.md
+VERIFICATION.md
 
 # Environment and secret files (keep example templates)
 .env
