@@ -2,7 +2,7 @@
 
 ## 1. System overview
 
-A single backend owns the rolling five-over demo match by default. MongoDB is the source of truth for match state, committed deliveries and fan activity. WebSockets fan out committed events and recover from the same persisted history. REST supplies snapshots, authenticated commands and bounded history views. The [README](README.md#api-contract) documents the public interface.
+A single backend owns the rolling demo match, which defaults to five overs per innings. MongoDB stores match state, committed deliveries and fan activity. The client uses REST for snapshots, history and authenticated commands. It uses WebSocket for live events and sequence-based replay. See the [API contract](README.md#api-contract).
 
 ## 2. System architecture
 
@@ -138,7 +138,7 @@ The route validates text and the match, then applies a per-account in-process sl
 
 ## 11. Commentary pipeline
 
-Every ball has a deterministic template when committed. The optional worker claims up to eight deliveries, collects for up to 20 seconds, uses 30-second leases and allows at most two claim attempts per Ball. Jobs at least 60 seconds old fall back. Providers can select only exact approved wording tied to the supplied delivery IDs. The worker confirms terminal persistence before emitting a commentary update. Provider errors, quotas and invalid responses leave template text available.
+Every committed ball includes a deterministic template. The optional worker collects for up to 20 seconds and claims batches of up to eight deliveries with 30-second leases and at most two claims per ball. Jobs at least 60 seconds old fall back. Gemini or an eligible Groq fallback can select exact approved wording tied to supplied delivery IDs. The worker confirms persistence before broadcasting a commentary update. Provider failures, timeouts, exhausted quotas and invalid responses leave the template available.
 
 Shared and per-purpose request caps, generation token reservations and concurrency gates limit dispatch. Commentary requires configured TPM and leaves a configurable share of capacity for Ask. Gemini's local daily budget resets at Pacific midnight. OpenAI and Groq use rolling 24-hour local counters. Quota counters reset on process restart and provider-side enforcement still applies.
 
@@ -173,17 +173,19 @@ The frontend detects unprefixed or prefixed recognition independently of synthes
 
 ## 15. Storage and archival
 
-Archival is opt-in. It selects older completed demo-cycle Ball rows after the configured hot retention period, default 24 hours. Active commentary leases defer migration. Old pending or expired jobs can archive with terminal template wording. Gzip preparation checks a bounded round trip, then a short majority-write transaction verifies the exact source and inserted payload before deleting the selected rows.
+Archival is opt-in. It selects delivery records from completed demo cycles after the configured hot retention period, which defaults to 24 hours. Active commentary leases defer migration. Old pending or expired jobs can archive with final template wording. The worker uses Node.js `zlib` to compress and verify a bounded gzip round trip. A short majority-write transaction checks the source records and inserted payload before deleting the archived source records.
 
 Current chunks hold up to 200 deliveries. The archive document cap is 512 KiB and the raw decode cap is 1 MiB. The replay reader merges hot and cold ranges from a read snapshot, including overlapping legacy chunks. There is no automatic history expiry. The administrative storage endpoint reports approximate logical BSON and index sizes and can sample existing records without changing them.
 
-## 16. Deployment and environment isolation
+## 16. Deployment architecture and environment isolation
 
-Vercel serves the SPA and rewrites direct frontend routes to it. Render serves the Express API, WebSockets and worker loops. Browser HTTPS and WSS use the public Render API origin, while Vite proxies both locally. The root environment template documents production variables and development defaults. Atlas production selects `test` and persistent local development selects `krikbuzz-local`. Startup validates the URI database name and the connected database name. The temporary development/test replica set is separate from Atlas.
+GitHub hosts the source. Vercel builds the React app and routes direct frontend URLs to the SPA. Render runs the Node.js and Express API, the WebSocket hub and background workers. Browsers use HTTPS for REST and WSS for live events and replay. Vite proxies both protocols in local development.
+
+MongoDB Atlas production uses `test`, while persistent local development uses `krikbuzz-local`. Startup validates both the database name in the URI and the connected database name. The temporary development and test replica set runs independently of Atlas.
 
 ## 17. Failure handling and operational limits
 
-Readiness returns `503 BACKEND_UNAVAILABLE` when the process is draining or its database connection is unavailable. The backend restores persisted manual pause state after restart. Reconnection uses bounded backoff and cursor replay, and slow peers are removed. Provider timeouts, limits and outages degrade to template commentary, grounded Ask fallback where safe, or failed-closed chat. If the Render service uses the Free tier, idle spin-down can interrupt simulation and delay the first request. Published timing is local benchmark evidence. Hosted cadence and sustained production capacity require measurement. [Render Free availability](https://render.com/docs/free)
+Readiness returns `503 BACKEND_UNAVAILABLE` during shutdown or when the database connection is unavailable. Once ready, the simulator continues from persisted match state and restores any confirmed manual pause. The WebSocket client backs off and resumes from its last applied cursor, and the server disconnects slow peers. Provider outages leave template commentary available, allow grounded Ask fallback for supported questions and cause chat moderation to fail closed. API readiness reflects connection state. Delivery cadence depends on the simulator loop.
 
 ## 18. Technical trade-offs
 

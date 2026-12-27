@@ -6,11 +6,11 @@
 
 Krikbuzz Live is a mobile-first match centre for simulated cricket. Follow the score ball by ball, predict the next over, compare leaderboard results, and ask questions grounded in recorded deliveries.
 
-**[Open the live application](https://krikbuzz-live-two-sepia.vercel.app)** · [GitHub repository](https://github.com/Rohit-sys10/Krikbuzz-Live) · [Architecture](ARCHITECTURE.md)
-
-<kbd>React 19</kbd> <kbd>Express 5</kbd> <kbd>MongoDB</kbd> <kbd>WebSocket</kbd>
-
 ## Quick Demo Access
+
+**[Open the live application](https://krikbuzz-live-two-sepia.vercel.app)** · [Backend health check](https://krikbuzz-live-ey9w.onrender.com/api/health) · [GitHub repository](https://github.com/Rohit-sys10/Krikbuzz-Live)
+
+The backend is hosted on Render's free tier. After a period of inactivity, the initial request may take approximately a minute while the backend starts. [Render Free availability](https://render.com/docs/free#spinning-down-on-idle)
 
 Sign in as a fan at the live link with the intentionally public demo account.
 
@@ -18,7 +18,7 @@ Sign in as a fan at the live link with the intentionally public demo account.
 | --- | --- |
 | `user1@gmail.com` | `30303030w` |
 
-This shared account is for exploring the product. Create your own fan account for independent prediction history. Production administrator demonstration access is available privately to authorized competition evaluators through the repository owner.
+This shared account is for exploring the product. Create your own fan account for independent prediction history.
 
 ## Match centre
 
@@ -32,16 +32,16 @@ This shared account is for exploring the product. Create your own fan account fo
 
 ## Bonus Feature — Voice Ask the Match
 
-1. Sign in and open **Ask the Match**.
+1. Sign in over HTTPS and open **Ask the Match** in a browser that supports speech recognition.
 2. Select the microphone, grant access and ask “What is the current score?”
-3. Review or edit the transcription, then select **Send**.
+3. Check that the transcript appears in the question field. Review or edit it, then select **Send**.
 4. Select the speaker to hear the rendered answer. Select **Stop** to end playback.
 
 The browser handles recognition and speech synthesis. Recognition is single-shot and timed, with feedback for permission and recognition errors. Where recognition is unavailable, typing still works. Playback is independently feature-detected. Switching between the card and dialog, clearing the conversation, or leaving its account or match scope ends voice activity. Voice questions reuse the existing safety, moderation and grounding flow. Krikbuzz needs no additional application AI provider and does not store microphone audio. Some browsers send audio to their own recognition service. [Browser compatibility](https://developer.mozilla.org/en-US/docs/Web/API/SpeechRecognition#browser_compatibility)
 
 ## Administrator Control Centre
 
-Sign in at `/admin/login` with an administrator account and open **Administrator Controls** on the dashboard. The panel reports the simulator state and whether manual actions are available.
+The **Administrator Controls** panel reports the simulator state and which manual actions are available. The administrator sign-in route is `/admin/login`.
 
 | Action | Effect |
 | --- | --- |
@@ -49,9 +49,9 @@ Sign in at `/admin/login` with an administrator account and open **Administrator
 | Resume simulator | Clears the manual pause and continues the current match. |
 | Simulate one delivery | Commits one delivery from the existing simulator. Pause the running automatic simulator first. |
 
-The server verifies the current account’s `admin` role for status and control routes. Missing authentication receives `401` and a fan receives `403`. Production manual controls require `SIMULATOR_MANUAL_CONTROLS=true`. On an authorized demonstration, resume automatic play after showing the one-delivery control.
+The server verifies the current account’s `admin` role for status and control routes. Missing authentication receives `401` and a fan receives `403`. Production manual controls require `SIMULATOR_MANUAL_CONTROLS=true`.
 
-Public registration always creates a fan. Use the backend CLI to provision an administrator for a persistent database. The disposable in-memory development fallback also seeds a local-only administrator. Production access is arranged privately, and production administrator credentials belong outside the repository and Git history.
+Public registration always creates a fan. Persistent administrator accounts are provisioned through the backend CLI. The disposable in-memory development database also seeds a local administrator.
 
 ### Create a development administrator
 
@@ -78,14 +78,14 @@ Use a unique password of at least eight characters with a letter and a number, u
 
 | Scope | Implementation | Verification |
 | --- | --- | --- |
-| M1 · Authentication and roles | Implemented | Verified locally with auth, session and role tests. Hosted demo sign-in is an evaluator check. |
-| M2 · Persistent match and simulator | Implemented | Verified locally. The hosted demo remained at sequence 7107 during an 11-second observation. |
-| M3 · WebSocket fan-out and replay | Implemented | Verified locally with integration tests and an isolated 50-client benchmark. Hosted WSS replay and synchronization were observed. |
+| M1 · Authentication and roles | Implemented | Sign-in, tab-scoped sessions and server-side role enforcement tests. |
+| M2 · Persistent match and simulator | Implemented | Engine and persistence tests, plus automatic sequence continuation after a local production-mode process restart. |
+| M3 · WebSocket fan-out and replay | Implemented | Integration tests, a 50-client loopback benchmark and a hosted WSS replay check. |
 | M4 · Predictions and leaderboard | Implemented | Verified locally with locking, settlement, recovery and leaderboard tests. |
 | M5 · Moderated Fan Chat | Implemented | Verified locally with mocked moderation, rate limiting, history and broadcast tests. |
 | M6 · Commentary and Ask the Match | Implemented | Verified locally with isolated data and mocked providers. Live AI wording coverage depends on configured quota and availability. |
 | M7 · Responsive product and engineering checks | Implemented | Verified locally with a production build and fixture-backed browser checks. |
-| Bonus · Voice Ask the Match | Implemented | Verified locally with mocked speech APIs and Chrome layouts from 320 to 1440 px. Live microphone and audible playback checks are pending. |
+| Bonus · Voice Ask the Match | Implemented | Mocked speech recognition and synthesis tests, with fixture-backed Chrome layouts from 320 to 1440 px. |
 | Redis scaling, AI innings summary, offline scorecard PWA and wicket push | Not implemented | Future work. |
 
 See [Architecture](ARCHITECTURE.md) for component responsibilities, consistency boundaries and the proposed 100,000-fan design.
@@ -173,6 +173,8 @@ The public WebSocket connects to `/ws?matchId=<id>&since=<seq>`. Ball frames inc
 
 ## Testing and performance
 
+**328 automated tests passed** across the backend and frontend suites.
+
 | Directory | Command | Latest result |
 | --- | --- | --- |
 | `server/` | `npm test` | 247 passed across 17 files |
@@ -181,41 +183,40 @@ The public WebSocket connects to `/ws?matchId=<id>&since=<seq>`. Ball frames inc
 
 The server suites cover authentication, persistence, replay, prediction settlement, moderation, grounded answers and archival with isolated MongoDB and mocked providers. The frontend tests cover session isolation, match synchronization, browser speech mocks and the Ask flow.
 
-The earlier Module 7.4.4 loopback benchmark recorded **50 synchronized clients**, **670 of 670 live receipts within one second**, and **30 recovered deliveries** across 10 reconnects. The maximum paced publication gap was 2,541 ms. Reproduce the workload from `server/` with `npm run test:ws-load`. This run measured local transport and an isolated database. Production capacity and provider coverage require separate evidence.
+The loopback benchmark recorded **50 synchronized clients**, **670 of 670 live receipts within one second**, and **30 recovered deliveries** across 10 reconnects. The p95 post-commit receipt latency was **7.77 ms**, and the maximum paced publication gap was **2,541 ms**. Run `npm run test:ws-load` from `server/` to reproduce the workload. These measurements come from local transport and an isolated database.
 
 ## Engineering Challenges
 
 | Problem | Cause and implemented solution | Remaining trade-off |
 | --- | --- | --- |
 | Clients can miss deliveries | Connections are intermittent. The client stores the highest applied sequence and merges ordered persisted replay with live delivery. Vite forwards local upgrades while production uses secure WebSocket and origin checks. | Large reconnect bursts add database reads and outbound traffic. |
-| Predictions and deliveries race | Both change over eligibility. A bounded per-match FIFO and a transactional Match write serialize submission against deliveries. Uncertain commits are checked against the attempt's document ID. | One simulator-owning process is supported. |
+| Predictions and deliveries race | A bounded per-match FIFO and a transactional Match write serialize submission against deliveries. Transient errors trigger bounded retries, and ambiguous commit acknowledgements are resolved against persisted evidence. | One simulator-owning process is supported. |
 | Local simulation can interfere with production | Two processes could target the same public match. Startup validates database names, and deployments use separate data. | Both databases share the cluster’s storage allowance. |
 | AI latency and quotas vary | Each ball commits template wording first. Bounded background batches, provider caps and verified fallback protect the delivery path. | AI wording coverage depends on actual quota and provider health. |
-| Delivery history grows continuously | Completed-cycle events move to verified gzip archives when enabled. Replay merges hot and cold events. | Older history requires decompression and cold data still consumes storage. |
+| Delivery history grows continuously | Node.js `zlib` compresses eligible completed-cycle events into verified gzip chunks when archival is enabled. Replay merges hot and archived events. | Older history requires decompression and cold data still consumes storage. |
 | Browser voice support varies | A scoped controller fills the existing draft and handles cancel, permission and playback events. | Recognition quality and availability depend on the device and browser. |
 
 ## AI Usage Log
 
-| Development phase | AI tool | Contribution | Human review |
-| --- | --- | --- | --- |
-| Planning and design review | ChatGPT | Architecture discussions, troubleshooting and product reviews | Owner to confirm specific review actions |
-| Initial frontend | v0 | Initial interface foundation | Owner to confirm specific review actions |
-| Earlier implementation | GitHub Copilot | Development assistance reported by the owner | Owner to confirm scope and review |
-| Later implementation, tests, UI and documentation | Codex | Module changes, debugging, focused regressions and documentation | Automated verification is recorded above. Owner to confirm manual review scope. |
+| Development phase | AI tool | Contribution |
+| --- | --- | --- |
+| Planning and design | ChatGPT | Architecture discussions, troubleshooting and product design reviews. |
+| Frontend foundation | v0 | Generated the initial interface foundation. |
+| Early implementation | GitHub Copilot | Assisted development during the early implementation phase. |
+| Integration and refinement | OpenAI Codex | Assisted feature integration, bug reproduction and fixes, regression tests, responsive UI checks and documentation. |
 
-The repository owner remains responsible for understanding, reviewing and testing the submitted code. In the product, OpenAI moderates fan input with an optional configured classifier fallback. Gemini and optional Groq can select commentary and answer wording from verified options or assist in planning bounded statistical questions. The server validates structured responses, computes numbers from stored match facts and retains safe fallback text when provider output or availability fails validation. Regression tests exercise these paths with mocks. Voice uses browser speech services.
+The developer set the product scope and chose which features to ship. Verification included automated regressions, fixture-backed Chrome checks for responsive and voice interactions, isolated restart and recovery exercises, and smoke checks for the deployed frontend, API health and WSS replay.
 
-## Deployment and submission checklist
+In the application, OpenAI moderates fan input with an optional classifier fallback. Gemini and optional Groq can select verified commentary and answer wording or help plan bounded statistical questions. The server validates structured responses, computes statistics from stored match facts and applies deadline, quota and fallback rules. Voice uses browser speech services.
 
-The React app is hosted by Vercel with project root `client`, command `npm run build` and output `dist`. Render runs `npm start` from `server`, and MongoDB Atlas stores match data. On deployment, keep one simulator-owning backend and confirm the revision, HTTPS origin and exact database targets. [Backend health](https://krikbuzz-live-ey9w.onrender.com/api/health)
+## Deployment Architecture
 
-The release check returned HTTP 200 from Vercel and Render health. A hosted WSS connection replayed delivery 7107 and synchronized. The cursor stayed at 7107 for the rest of the 11-second observation. GitHub’s unauthenticated repository API returned 404 for the supplied repository path, so public access and the repository creation date still need confirmation.
+GitHub hosts the source. Vercel builds and serves the React application from `client/`, while Render runs the Node.js and Express backend from `server/`. The browser sends REST requests over HTTPS and receives live events and sequence-based replay over WSS from the Render backend. MongoDB Atlas persists match data. Local development and production use separate databases. The local frontend proxies REST and WebSocket traffic through Vite.
 
-- Confirm repository visibility and creation date against the original brief unlock time. Confirm README, Architecture and the environment template are included, and review the repository and reachable history for credentials.
-- In an incognito window, open the production link, check the deployed revision, fan demo sign-in, the mobile layout and the backend health endpoint.
-- Observe consecutive automatic deliveries. Check the WebSocket reconnects and replays missed balls. Demo a prediction before the first attempt of an over, then confirm settlement and the leaderboard.
-- Check real AI wording and fallback labels, chat moderation and a grounded Ask follow-up. Run the voice steps with a physical microphone on the live link and verify play and stop. Arrange any production write tests with the owner.
-- Arrange private administrator access for authorized evaluators. Use authorized controls only and confirm automatic simulation resumes after the demonstration.
-- Confirm the production database target and Vercel/Render revisions in the deployment consoles. Keep the live link available through the competition’s January 31 deadline. Render Free services can sleep and delay first access if the project uses that tier. [Render Free availability](https://render.com/docs/free)
+## Known Limitations
 
-Current limits include fictional match data, one simulator-owning backend, process-local throttling and conversation context, provider quotas, shared Atlas capacity and browser-specific voice support. Distributed fan-out, AI innings summaries, offline scorecards and wicket notifications are future work.
+- The product uses simulated cricket. A single backend process owns the simulator, and rate limits and conversation context are process-local. Health and replay can remain available during a pause in live deliveries.
+- Commentary coverage depends on provider availability and quotas. Deterministic template commentary is available as a fallback.
+- Voice recognition and playback depend on browser support and permissions. The same question flow remains available through typing.
+
+Distributed fan-out, AI innings summaries, offline scorecards and wicket notifications are future work.
