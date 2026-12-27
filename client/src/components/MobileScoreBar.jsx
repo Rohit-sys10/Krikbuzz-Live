@@ -1,6 +1,5 @@
 import { useMatchView } from '../hooks/useMatchView.js'
-import { useMatchStore } from '../stores/matchStore.js'
-import { getSyncPresentation } from '../utils/matchView.js'
+import { TeamBadge } from './TeamBadge.jsx'
 
 /**
  * Compact sticky scoreboard for mobile, pinned under the global header.
@@ -8,19 +7,13 @@ import { getSyncPresentation } from '../utils/matchView.js'
  */
 export function MobileScoreBar() {
   const view = useMatchView()
-  const syncStatus = useMatchStore((state) => state.syncStatus)
-  const isSyncing = useMatchStore((state) => state.isSyncing)
   if (!view) return null
 
-  const presentation = getSyncPresentation(view.match, syncStatus, isSyncing)
-
   return (
-    <div className="sticky top-16 z-30 -mx-4 mb-4 border-b border-line bg-surface/95 px-4 py-2.5 backdrop-blur-md sm:-mx-6 sm:px-6 lg:hidden">
+    <div className="sticky top-[110px] z-30 -mx-4 mb-4 border-b border-line bg-surface/95 px-4 py-2.5 backdrop-blur-md sm:-mx-6 sm:px-6 lg:hidden">
       <div className="flex items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-2.5">
-          <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-line bg-surface-2 text-[10px] font-bold text-primary">
-            {view.battingTeam?.shortName ?? '—'}
-          </span>
+          <TeamBadge team={view.battingTeam} compact />
           <div className="min-w-0 leading-tight">
             <p className="font-display text-lg font-extrabold leading-none tabular-nums">
               {view.match.runs}
@@ -34,12 +27,11 @@ export function MobileScoreBar() {
           </div>
         </div>
         <div className="shrink-0 text-right leading-tight">
-          <p className="text-[11px] font-semibold text-warning">
+          <p className={view.target === null ? 'text-xs font-semibold text-muted' : 'text-xs font-semibold text-warning'}>
             {view.target === null
-              ? view.match.status === 'completed' ? 'Match complete' : 'First innings'
+              ? `Run rate ${view.runRate}`
               : `Need ${view.runsNeeded} off ${view.ballsRemaining}`}
           </p>
-          <p className="text-[10px] text-muted">{presentation.label}</p>
         </div>
       </div>
     </div>

@@ -1,15 +1,19 @@
 @import 'tailwindcss';
 
 @theme {
-  --color-background: #0b1018;
-  --color-surface: #192333;
-  --color-surface-2: #131b27;
-  --color-line: #253247;
-  --color-primary: #10b981;
-  --color-foreground: #f1f5f9;
-  --color-muted: #94a3b8;
-  --color-warning: #f59e0b;
-  --color-danger: #f43f5e;
+  --color-background: #0b1118;
+  --color-surface: #121b27;
+  --color-surface-2: #1b2635;
+  --color-line: #293747;
+  --color-primary: #15b98b;
+  --color-foreground: #edf3f9;
+  --color-muted: #94a6b8;
+  --color-warning: #e8b65b;
+  --color-danger: #f36c86;
+
+  --color-ai: #87c8f5;
+  --color-four: #65b7f0;
+  --color-six: #b699f5;
 
   --font-sans: 'Inter Variable', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
   --font-display: 'Manrope Variable', 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
@@ -19,6 +23,7 @@
   html {
     background-color: var(--color-background);
     color-scheme: dark;
+    scrollbar-color: #4b6075 var(--color-background);
     -webkit-tap-highlight-color: transparent;
   }
 
@@ -55,6 +60,12 @@
     outline-offset: 2px;
   }
 
+  .overflow-y-auto,
+  .overflow-x-auto {
+    scrollbar-width: thin;
+    scrollbar-color: #4b6075 var(--color-surface);
+  }
+
   ::selection {
     background-color: color-mix(in srgb, var(--color-primary) 35%, transparent);
     color: var(--color-foreground);
@@ -62,9 +73,23 @@
 }
 
 @layer components {
+  .match-dashboard {
+    reading-flow: grid-rows;
+  }
+
+  @media (min-width: 64rem) {
+    .match-dashboard {
+      grid-template-columns: minmax(0, 62fr) minmax(0, 38fr);
+      grid-template-areas:
+        'overview competition'
+        'scorecard conversations'
+        'commentary commentary';
+    }
+  }
+
   .card {
     border: 1px solid var(--color-line);
-    border-radius: 1rem;
+    border-radius: 0.75rem;
     background-color: var(--color-surface);
   }
 
@@ -85,7 +110,7 @@
 
   .card-title {
     font-family: var(--font-display);
-    font-size: 1rem;
+    font-size: 1.125rem;
     font-weight: 700;
     letter-spacing: -0.01em;
     line-height: 1.3;
@@ -98,7 +123,7 @@
     gap: 0.5rem;
     height: 2.75rem;
     padding: 0 1rem;
-    border-radius: 0.625rem;
+    border-radius: 0.5rem;
     font-size: 0.875rem;
     font-weight: 600;
     line-height: 1;
@@ -139,7 +164,7 @@
     height: 2.75rem;
     width: 100%;
     border: 1px solid var(--color-line);
-    border-radius: 0.625rem;
+    border-radius: 0.5rem;
     background-color: var(--color-surface-2);
     padding: 0 0.875rem;
     color: var(--color-foreground);
@@ -150,7 +175,7 @@
   }
 
   .field::placeholder {
-    color: color-mix(in srgb, var(--color-muted) 65%, transparent);
+    color: color-mix(in srgb, var(--color-muted) 90%, transparent);
   }
 
   .field:hover {
@@ -180,10 +205,8 @@
   }
 
   .eyebrow {
-    font-size: 0.6875rem;
-    font-weight: 700;
-    letter-spacing: 0.12em;
-    text-transform: uppercase;
+    font-size: 0.75rem;
+    font-weight: 650;
     color: var(--color-muted);
   }
 

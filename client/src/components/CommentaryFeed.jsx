@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
-import { ScrollText } from 'lucide-react'
+import { List } from 'lucide-react'
 import { commentaryLabel } from '../utils/commentary.js'
 import { fetchBallsBefore } from '../services/matchApi.js'
 import { useMatchStore } from '../stores/matchStore.js'
@@ -8,55 +8,52 @@ import {
   formatBallNotation,
   getBallDescription,
   getBallOutcome,
+  getDeliveryTone,
   getCurrentAndPreviousOverBalls,
   groupCommentaryBalls,
 } from '../utils/matchView.js'
 import { getApiErrorMessage } from '../utils/format.js'
 import { SectionCard } from './SectionCard.jsx'
-import { StatusBadge } from './StatusBadge.jsx'
-
-function outcomeTone(ball) {
-  if (ball.isWicket) return 'border-danger/40 bg-danger/15 text-danger'
-  if (ball.batRuns === 6) return 'border-warning/40 bg-warning/15 text-warning'
-  if (ball.batRuns === 4) return 'border-primary/40 bg-primary/15 text-primary'
-  if (ball.totalRuns === 0) return 'border-line bg-surface-2 text-muted'
-  return 'border-line bg-surface-2 text-foreground'
-}
+import { TeamBadge } from './TeamBadge.jsx'
 
 function outcomeSrText(ball) {
   if (ball.isWicket) return `Wicket, ${ball.dismissalType}`
+  if (ball.extraType) return getBallDescription(ball)
   if (ball.totalRuns === 0) return 'Dot ball, no runs'
   return `${ball.totalRuns} total run${ball.totalRuns === 1 ? '' : 's'}`
 }
 
 const Delivery = memo(function Delivery({ ball }) {
+  const source = commentaryLabel(ball)
+  const isAI = ball.commentaryStatus === 'completed' && ball.commentarySource === 'ai' && ball.commentary
+  const isPending = ball.commentaryStatus === 'pending' || ball.commentaryStatus === 'processing'
+
   return (
-    <li key={`${ball.matchId}:${ball.seq}`} className="flex gap-3 border-t border-line py-3.5 first:border-t-0 first:pt-0">
+    <li key={`${ball.matchId}:${ball.seq}`} className="grid grid-cols-[2.25rem_minmax(0,1fr)_auto] items-start gap-x-2.5 py-2 sm:gap-x-3">
       <span
         className={cn(
-          'mt-0.5 inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border font-display text-sm font-extrabold tabular-nums',
-          outcomeTone(ball),
+          'inline-flex size-9 items-center justify-center self-start rounded-md border font-display text-sm font-extrabold tabular-nums',
+          getDeliveryTone(ball),
         )}
         aria-label={outcomeSrText(ball)}
       >
         {getBallOutcome(ball)}
       </span>
-      <div className="min-w-0 flex-1">
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted">
-          <span className="font-semibold tabular-nums text-foreground">{formatBallNotation(ball)}</span>
-          <span aria-hidden="true">·</span>
-          <span>{ball.bowler.name} to {ball.batter.name}</span>
-          <span aria-hidden="true">·</span>
-          <span>Seq {ball.seq}</span>
-          {ball.extraType && <StatusBadge tone="warning">{ball.extraType}</StatusBadge>}
-        </div>
-        <p className="mt-1 text-sm leading-relaxed text-foreground/95">{getBallDescription(ball)}</p>
-        <p className="mt-1 text-xs text-muted">{commentaryLabel(ball)}</p>
-        <p className="mt-1 text-xs tabular-nums text-muted">
-          Cycle {ball.cycle} · Innings {ball.innings} · Score after {ball.scoreAfter.runs}/{ball.scoreAfter.wickets}
-          {' '}({Math.floor(ball.scoreAfter.legalBalls / 6)}.{ball.scoreAfter.legalBalls % 6} overs)
+      <div className="min-w-0">
+        <p className="text-xs font-medium leading-5 text-foreground">
+          <span className="font-bold tabular-nums">{formatBallNotation(ball)}</span>
+          {' · '}{ball.bowler.name} to {ball.batter.name}
+        </p>
+        <p className="text-sm leading-5 text-muted [overflow-wrap:anywhere]">
+          {getBallDescription(ball)}{' '}
+          <span className={cn('inline-block text-[11px] sm:ml-2', isAI ? 'text-ai' : 'text-muted')} title={source}>
+            {isAI ? 'AI wording' : isPending ? 'AI wording pending' : 'Score log'}
+          </span>
         </p>
       </div>
+      <span className="text-right text-xs font-semibold leading-5 tabular-nums text-foreground/90" title="Score after delivery">
+        {ball.scoreAfter.runs}/{ball.scoreAfter.wickets}
+      </span>
     </li>
   )
 })
@@ -127,8 +124,8 @@ function MatchCommentaryFeed({ className, matchId }) {
   return (
     <SectionCard
       id="commentary"
-      title="Ball-by-Ball Commentary"
-      icon={ScrollText}
+      title="Commentary"
+      icon={List}
       className={className}
       action={
         <button
@@ -137,34 +134,39 @@ function MatchCommentaryFeed({ className, matchId }) {
           onClick={toggleHistory}
           aria-expanded={expanded}
         >
-          {expanded ? 'Current overs' : 'View full commentary'}
+          {expanded ? 'Current overs' : 'Full commentary'}
         </button>
       }
     >
-      <p className="mb-3 text-xs leading-relaxed text-muted">
-        Commentary starts with the recorded delivery. AI may select a different wording when capacity is available.
-      </p>
       {groups.length === 0 ? (
         <p className="rounded-lg border border-dashed border-line p-4 text-sm text-muted" role="status">
           {expanded
-            ? 'No deliveries have been recorded for this match yet.'
-            : 'No deliveries have been recorded in the current or previous over.'}
+            ? 'No deliveries yet.'
+            : 'No deliveries in the current or previous over.'}
         </p>
       ) : (
         <div
-          className="max-h-[34rem] space-y-4 overflow-y-auto overscroll-contain pr-1"
+          className={cn('space-y-3', expanded && 'max-h-[min(65dvh,40rem)] overflow-y-auto overscroll-contain pr-2')}
+          role="region"
+          tabIndex={expanded ? 0 : undefined}
           aria-label={expanded ? 'Full ball-by-ball commentary' : 'Current and previous over commentary'}
         >
-          {groups.map((group) => (
-            <section key={group.key} aria-label={`Cycle ${group.cycle}, innings ${group.innings}, over ${group.over}`}>
-              <h3 className="mb-2 text-xs font-bold uppercase tracking-[0.08em] text-muted">
-                {expanded && `Cycle ${group.cycle} · Innings ${group.innings} · `}Over {group.over}
-              </h3>
-              <ol className="divide-y divide-line" aria-label={`Over ${group.over} deliveries`}>
-                {group.deliveries.map((ball) => <Delivery key={`${ball.matchId}:${ball.seq}`} ball={ball} />)}
-              </ol>
-            </section>
-          ))}
+          {groups.map((group) => {
+            const batterId = group.deliveries[0].batter?.id
+            const battingTeam = batterId && match.teams.find((team) => team.players?.some((player) => player.id === batterId))
+
+            return (
+              <section key={group.key} aria-label={`Innings ${group.innings}, over ${group.over}`}>
+                <h3 className="flex items-center gap-2 rounded-md bg-surface-2 px-2.5 py-1 text-xs font-semibold text-foreground/85">
+                  <TeamBadge team={battingTeam} compact showCode decorative={false} />
+                  <span>{expanded && `Innings ${group.innings} · `}Over {group.over}</span>
+                </h3>
+                <ol className="divide-y divide-line/75" aria-label={`Over ${group.over} deliveries`}>
+                  {group.deliveries.map((ball) => <Delivery key={`${ball.matchId}:${ball.seq}`} ball={ball} />)}
+                </ol>
+              </section>
+            )
+          })}
         </div>
       )}
       {expanded && hasHistoryGap && (
@@ -194,7 +196,7 @@ function MatchCommentaryFeed({ className, matchId }) {
       {expanded && historyError && <p className="mt-3 text-sm text-danger" role="alert">{historyError}</p>}
       {!expanded && (
         <p className="mt-3 border-t border-line pt-3 text-xs text-muted">
-          Showing only the ongoing over and the immediately preceding completed over.
+          Current and previous over
         </p>
       )}
     </SectionCard>

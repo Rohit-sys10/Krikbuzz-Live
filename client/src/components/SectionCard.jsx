@@ -17,13 +17,13 @@ export function SectionCard({
   const headingId = `${id}-heading`
 
   return (
-    <section id={id} aria-labelledby={headingId} className={cn('h-full min-w-0 scroll-mt-32 lg:scroll-mt-24', className)}>
-      <div className="card flex h-full min-w-0 flex-col overflow-hidden">
+    <section id={id} aria-labelledby={headingId} className={cn('min-w-0 scroll-mt-48 lg:scroll-mt-32 xl:scroll-mt-24', className)}>
+      <div className="card min-w-0">
         <div className="card-header">
           <div className="flex min-w-0 items-center gap-2.5">
             {Icon && (
               <span
-                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary/15 text-primary"
+                className="inline-flex size-7 shrink-0 items-center justify-center rounded-md bg-surface-2 text-primary"
                 aria-hidden="true"
               >
                 <Icon size={16} />
@@ -36,9 +36,9 @@ export function SectionCard({
               </h2>
             </div>
           </div>
-          {action && <div className="flex shrink-0 items-center gap-2">{action}</div>}
+          {action && <div className="flex min-w-0 items-center justify-end gap-2">{action}</div>}
         </div>
-        <div className={cn('flex-1 p-4 sm:p-5', bodyClassName)}>{children}</div>
+        <div className={cn('p-4 sm:p-5', bodyClassName)}>{children}</div>
       </div>
     </section>
   )

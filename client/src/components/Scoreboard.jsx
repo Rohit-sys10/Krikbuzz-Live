@@ -1,14 +1,13 @@
-import { Radio } from 'lucide-react'
 import { CurrentOver } from './CurrentOver.jsx'
 import { SectionCard } from './SectionCard.jsx'
-import { StatusBadge } from './StatusBadge.jsx'
 import { TeamBadge } from './TeamBadge.jsx'
 import { useMatchView } from '../hooks/useMatchView.js'
+import { cn } from '../utils/format.js'
 
 function ChaseStat({ label, value, unit }) {
   return (
-    <div className="bg-surface-2 px-3.5 py-3">
-      <dt className="text-[11px] font-medium uppercase tracking-[0.08em] text-muted">{label}</dt>
+    <div className="min-w-0 px-2 py-2 sm:px-3">
+      <dt className="text-xs font-medium text-muted">{label}</dt>
       <dd className="mt-1 font-display text-xl font-extrabold leading-none tabular-nums">
         {value}
         {unit && <span className="ml-1 text-xs font-semibold text-muted">{unit}</span>}
@@ -34,88 +33,96 @@ export function Scoreboard({ className }) {
   const view = useMatchView()
   if (!view) return null
 
-  const { match, battingTeam, bowlingTeam, batters } = view
-  const statusTone = match.status === 'live' ? 'primary' : match.status === 'completed' ? 'neutral' : 'warning'
-  const statusLabel = match.status === 'live' ? 'Live' : match.status === 'completed' ? 'Completed' : 'Upcoming'
+  const { match, battingTeam, bowlingTeam, batters, previousInnings } = view
+  const previousTeam = previousInnings && match.teams.find((team) => team.id === previousInnings.battingTeam)
 
   return (
     <SectionCard
       id="live-match"
-      title="Live Match"
-      icon={Radio}
-      className={className}
-      action={<StatusBadge tone={statusTone} dot>{statusLabel}</StatusBadge>}
+      title="Match overview"
+      className={cn("[&>.card]:border-primary/25", className)}
+      action={<span className="text-xs text-muted">{view.inningsLabel}</span>}
     >
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="flex items-center gap-3">
-          {battingTeam && <TeamBadge shortName={battingTeam.shortName} size="lg" />}
-          <div>
-            <p className="eyebrow">Batting · {view.inningsLabel} · Cycle {match.cycle}</p>
-            <h3 className="font-display text-xl font-bold leading-tight sm:text-2xl">{battingTeam?.name ?? 'Match data unavailable'}</h3>
-            <p className="mt-1 flex items-center gap-2 text-xs text-muted">
-              {batters.map(({ player, stats, onStrike }, index) => player && (
-                <span key={player.id}>
-                  {index > 0 && <span className="mr-2 text-line">·</span>}
-                  {player.name} <span className="font-semibold tabular-nums text-foreground">{stats?.runs ?? 0}*</span>
-                  <span className="tabular-nums"> ({stats?.balls ?? 0})</span>
-                  {onStrike && <span className="ml-0.5 text-primary" title="On strike">•</span>}
-                </span>
-              ))}
-            </p>
+      <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-lg border-l-2 border-primary bg-primary/5 px-3 py-3 sm:gap-5 sm:px-4">
+        <div className="flex min-w-0 flex-wrap items-center gap-2 sm:flex-nowrap sm:gap-3">
+          <TeamBadge team={battingTeam} showCode />
+          <div className="min-w-0">
+            <p className="eyebrow">Batting</p>
+            <h3 className="font-display text-lg font-bold leading-tight sm:text-2xl">{battingTeam?.name ?? 'Match data unavailable'}</h3>
           </div>
         </div>
 
-        <div className="text-left sm:text-right">
-          <p className="font-display text-5xl font-extrabold leading-none tabular-nums sm:text-6xl">
+        <div className="text-right">
+          <p className="font-display text-[2.5rem] font-extrabold leading-none tracking-tight tabular-nums sm:text-6xl">
             {match.runs}
             <span className="text-muted">/</span>
             {match.wickets}
           </p>
           <p className="mt-2 text-sm text-muted">
             <span className="font-semibold tabular-nums text-foreground">{match.overs}</span> overs
-            <span className="mx-1.5 text-line">·</span>
-            CRR <span className="font-semibold tabular-nums text-foreground">{view.runRate}</span>
+            <br className="sm:hidden" />
+            <span className="mx-1.5 hidden sm:inline" aria-hidden="true">·</span>
+            Run rate <span className="font-semibold tabular-nums text-foreground">{view.runRate}</span>
           </p>
         </div>
       </div>
 
-      <dl className="mt-5 grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-line bg-line sm:grid-cols-4">
-        <ChaseStat label="Target" value={view.target ?? '—'} />
-        <ChaseStat label="Runs needed" value={view.runsNeeded ?? '—'} />
-        <ChaseStat label="Balls left" value={view.ballsRemaining ?? '—'} />
-        <ChaseStat label="Required rate" value={view.requiredRunRate} />
-      </dl>
-      <p className="mt-2.5 text-xs font-medium text-warning">{view.chaseEquation}</p>
+      <div className="mt-3 grid grid-cols-2 divide-x divide-line border-y border-line">
+        {batters.map(({ player, stats, onStrike }) => player && (
+          <div key={player.id} className="min-w-0 px-2 py-2.5 sm:px-3">
+            <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
+              <p className={cn('text-sm font-semibold', onStrike && 'text-primary')}>{player.name}</p>
+              <p className="whitespace-nowrap text-xs font-semibold tabular-nums text-foreground">
+                {stats?.runs ?? 0}* <span className="text-muted">({stats?.balls ?? 0})</span>
+              </p>
+            </div>
+            {onStrike && <p className="text-xs text-primary">On strike</p>}
+          </div>
+        ))}
+      </div>
+
+      {view.target !== null && (
+        <>
+          <dl className="mt-2 grid grid-cols-2 gap-y-1 border-b border-line sm:grid-cols-4 sm:divide-x sm:divide-line">
+            <ChaseStat label="Target" value={view.target} />
+            <ChaseStat label="Runs needed" value={view.runsNeeded} />
+            <ChaseStat label="Balls left" value={view.ballsRemaining} />
+            <ChaseStat label="Required rate" value={view.requiredRunRate} />
+          </dl>
+          <p className="mt-1.5 px-2 text-xs font-medium text-warning">{view.chaseEquation}</p>
+        </>
+      )}
 
       {bowlingTeam && (
-        <div className="mt-4 flex items-center justify-between gap-3 rounded-xl border border-line bg-surface-2 px-3.5 py-2.5 text-sm">
+        <div className="flex items-center justify-between gap-3 px-2 pt-2.5 text-sm sm:px-3">
           <span className="flex min-w-0 items-center gap-2 text-muted">
-            <TeamBadge shortName={bowlingTeam.shortName} size="sm" tone="warning" />
+            <TeamBadge team={bowlingTeam} compact showCode />
             <span className="truncate">{bowlingTeam.name}</span>
           </span>
           <span className="shrink-0 text-xs text-muted">Bowling</span>
         </div>
       )}
 
-      {view.previousInnings && (
-        <div className="mt-3 flex items-center justify-between gap-3 rounded-xl border border-line bg-surface-2 px-3.5 py-2.5 text-sm">
-          <span className="truncate text-muted">
-            Previous innings · {match.teams.find((team) => team.id === view.previousInnings.battingTeam)?.name ?? view.previousInnings.battingTeam}
+      {previousInnings && (
+        <div className="mt-2 flex items-center justify-between gap-3 border-t border-line px-2 pt-2 text-sm sm:px-3">
+          <span className="flex min-w-0 items-center gap-2 text-muted">
+            <TeamBadge team={previousTeam} compact showCode />
+            <span className="truncate">Previous innings · {previousTeam?.name ?? previousInnings.battingTeam}</span>
           </span>
           <span className="shrink-0 font-semibold tabular-nums">
-            {view.previousInnings.runs}/{view.previousInnings.wickets}{' '}
-            <span className="font-normal text-muted">({view.previousInnings.overs} ov)</span>
+            {previousInnings.runs}/{previousInnings.wickets}{' '}
+            <span className="font-normal text-muted">({previousInnings.overs} ov)</span>
           </span>
         </div>
       )}
 
       {match.result && (
-        <p className="mt-3 rounded-lg border border-line bg-surface-2 p-3 text-sm font-semibold" role="status">
+        <p className="mt-2 border-t border-line px-2 pt-2 text-sm font-semibold sm:px-3" role="status">
           {resultLabel(match)}
         </p>
       )}
 
-      <CurrentOver className="mt-4" />
+      <CurrentOver className="mt-2.5" />
     </SectionCard>
   )
 }

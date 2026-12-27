@@ -53,7 +53,7 @@ export function AdminControls({ user, className }) {
     if (status.controlPending || (latest !== previous && latest?.controlPending)) return
     const matches = await fetchMatches()
     const snapshot = matches.find((candidate) => candidate.matchId === match.matchId)
-    if (!snapshot) throw new Error('The match snapshot is unavailable.')
+    if (!snapshot) throw new Error('The match score is unavailable.')
     applySnapshot(snapshot)
     setNeedsRefresh(false)
     return snapshot
@@ -73,7 +73,7 @@ export function AdminControls({ user, className }) {
         const result = await simulateDelivery(match.matchId)
         applySnapshot(result.scoreboard)
         applyLiveBallEvent({ ...result.event, type: 'ball', scoreboard: result.scoreboard })
-        setNotice(`Delivery ${result.event.seq} committed.`)
+        setNotice(`Delivery ${result.event.seq} added.`)
       } else {
         const execute = action === 'pause' ? pauseSimulator : resumeSimulator
         const status = await execute(match.matchId)
@@ -87,7 +87,7 @@ export function AdminControls({ user, className }) {
         try {
           const snapshot = await reconcile()
           if (action === 'simulate' && snapshot?.lastSeq > match.lastSeq) {
-            setNotice(`The scoreboard advanced to delivery ${snapshot.lastSeq}. Check it before submitting again.`)
+            setNotice(`Score updated to delivery ${snapshot.lastSeq}. Check it before simulating again.`)
           }
         } catch { /* Keep controls locked until the next status check. */ }
       }
@@ -106,32 +106,37 @@ export function AdminControls({ user, className }) {
       action={
         <div className="flex flex-wrap items-center justify-end gap-2">
           {simulatorStatus && (
-            <StatusBadge tone={simulatorStatus.paused ? 'warning' : simulatorStatus.running ? 'primary' : 'neutral'}>
+            <StatusBadge
+              tone={simulatorStatus.paused ? 'warning' : simulatorStatus.running ? 'primary' : 'neutral'}
+              title={simulatorStatus.paused ? simulatorStatus.pauseReason : undefined}
+            >
               {simulatorStatus.controlPending
-                ? 'Processing'
+                ? 'Updating'
                 : simulatorStatus.paused
-                ? `Paused · ${simulatorStatus.pauseReason}`
-                : simulatorStatus.running
-                  ? 'Running'
-                  : simulatorStatus.enabled ? 'Pause unconfirmed' : 'Automatic simulation disabled'}
+                  ? 'Paused'
+                  : simulatorStatus.running
+                    ? 'Running'
+                    : simulatorStatus.enabled ? 'Pause unconfirmed' : 'Manual'}
             </StatusBadge>
           )}
-          <StatusBadge tone="neutral">Admin only</StatusBadge>
         </div>
       }
     >
       <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:gap-6">
-        <span
-          className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-primary/30 bg-primary/10 text-primary"
-          aria-hidden="true"
-        >
-          <Play size={19} />
-        </span>
         <div className="min-w-0 flex-1">
-          <p className="text-sm leading-relaxed text-foreground/95">
-            Signed in as an administrator ({user.email}). A controlled delivery uses the same
-            server-side simulator queue and transaction path.
-          </p>
+          {simulatorStatus && (
+            <p className="text-sm text-muted">
+              {simulatorStatus.controlPending
+                ? 'Updating simulator…'
+                : simulatorStatus.paused
+                  ? simulatorStatus.manualControlsEnabled
+                    ? 'Simulation paused. Resume or simulate one delivery.'
+                    : 'Simulation paused.'
+                  : simulatorStatus.running
+                    ? 'Automatic simulation is running.'
+                    : simulatorStatus.enabled ? 'Waiting for simulator status.' : 'Automatic simulation is off.'}
+            </p>
+          )}
           {match ? (
             <div className="mt-3 flex flex-wrap gap-2">
               <StatusBadge tone="neutral">Match ID: {match.matchId}</StatusBadge>
@@ -139,7 +144,7 @@ export function AdminControls({ user, className }) {
               <StatusBadge tone="neutral">Latest sequence: {match.lastSeq}</StatusBadge>
             </div>
           ) : (
-            <p className="mt-3 text-xs text-muted">Waiting for the match snapshot.</p>
+            <p className="mt-3 text-xs text-muted">Waiting for match data.</p>
           )}
           {simulatorStatus?.manualControlsEnabled ? (
             <div className="mt-4 flex flex-wrap gap-2">
@@ -167,7 +172,7 @@ export function AdminControls({ user, className }) {
             </div>
           ) : simulatorStatus ? (
             <p className="mt-4 text-sm text-muted">
-              Manual simulator controls are disabled by the server configuration.
+              Simulator controls are unavailable.
             </p>
           ) : null}
           {needsRefresh && (

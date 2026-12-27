@@ -38,9 +38,9 @@ function newestFirst(left, right) {
 
 function outcomeText(prediction) {
   if (prediction.status === 'void') {
-    return `Over ${prediction.over} was not scored because it did not have a valid final result.`
+    return `Over ${prediction.over}: No result.`
   }
-  return `Over ${prediction.over}: ${prediction.actualRuns} runs (${prediction.actualBucket}); ${prediction.points} points awarded.`
+  return `Over ${prediction.over}: ${prediction.actualRuns} runs (${prediction.actualBucket}) · ${prediction.points} pts`
 }
 
 export function PredictionCard({ className }) {
@@ -249,7 +249,7 @@ export function PredictionCard({ className }) {
   const actionLabel = !isFan
     ? 'Fan account required'
     : !predictionWindow
-      ? 'Syncing'
+      ? 'Waiting'
       : displayedPrediction?.status === 'pending'
         ? 'Submitted'
         : displayedPrediction && SETTLED_STATUSES.has(displayedPrediction.status)
@@ -268,13 +268,14 @@ export function PredictionCard({ className }) {
   return (
     <SectionCard
       id="predictions"
-      title="Predict the Next Over"
+      title="Over predictions"
       icon={Target}
+      bodyClassName="sm:py-3.5"
       className={className}
       action={<StatusBadge tone={actionTone}>{actionLabel}</StatusBadge>}
     >
       {predictionWindow && (
-        <p className="mb-3 text-xs font-medium text-muted" aria-live="polite">
+        <p className="mb-2 text-xs font-medium text-muted" aria-live="polite">
           Innings {predictionWindow.innings} · Over {predictionWindow.over}
         </p>
       )}
@@ -308,7 +309,7 @@ export function PredictionCard({ className }) {
 
       {isFan && loadStatus === 'ready' && !predictionWindow && (
         <p className="text-sm text-muted" role="status">
-          Waiting for the server to confirm the next prediction window.
+          Waiting for the next prediction window.
         </p>
       )}
 
@@ -321,8 +322,11 @@ export function PredictionCard({ className }) {
       {isFan && loadStatus === 'ready' && displayedPrediction && (
         <div className="space-y-2" aria-live="polite">
           {SETTLED_STATUSES.has(displayedPrediction.status) ? (
-            <p className="text-sm leading-relaxed text-primary" role="status">
-              {outcomeText(displayedPrediction)}
+            <p className="rounded-lg bg-surface-2 p-3 text-sm leading-relaxed" role="status">
+              <strong className={displayedPrediction.bucket === displayedPrediction.actualBucket ? 'text-primary' : 'text-warning'}>
+                {displayedPrediction.bucket === displayedPrediction.actualBucket ? 'Correct prediction' : 'Different result'}
+              </strong>
+              <br />{outcomeText(displayedPrediction)}
             </p>
           ) : displayedPrediction.status === 'void' ? (
             <p className="text-sm leading-relaxed text-warning" role="status">
@@ -330,10 +334,10 @@ export function PredictionCard({ className }) {
             </p>
           ) : (
             <p className="text-sm leading-relaxed text-muted" role="status">
-              Your <strong className="text-primary">{displayedPrediction.bucket}</strong> runs prediction is submitted.
+              Your pick: <strong className="text-primary">{displayedPrediction.bucket} runs</strong>.
               {predictionWindow?.open
-                ? ' The result will be shown when the over ends.'
-                : ' The over has started; your prediction is locked while the result is pending.'}
+                ? ' Results at the end of the over.'
+                : ' Over in progress · Predictions locked.'}
             </p>
           )}
         </div>
@@ -343,7 +347,7 @@ export function PredictionCard({ className }) {
         predictionWindow && !predictionWindow.open && (
           <p className="flex items-start gap-2 text-sm leading-relaxed text-muted" role="status">
             <LockKeyhole size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
-            <span>This over has started. Predictions are locked until the next eligible over.</span>
+            <span>Over in progress · Predictions locked</span>
           </p>
         )}
 
@@ -356,7 +360,7 @@ export function PredictionCard({ className }) {
       {isFan && loadStatus === 'ready' && predictionWindow?.open && !currentPrediction && (
         <form onSubmit={handleSubmit}>
           <fieldset disabled={!canSubmit} aria-describedby="prediction-help">
-            <legend className="mb-2 text-xs font-semibold uppercase tracking-[0.08em] text-muted">
+            <legend className="mb-2 text-xs font-semibold text-muted">
               Runs in this over
             </legend>
             <div className="grid grid-cols-3 gap-2">
@@ -365,7 +369,7 @@ export function PredictionCard({ className }) {
                 return (
                   <label
                     key={bucket}
-                    className={`min-w-0 cursor-pointer rounded-xl border px-2 py-3 text-center transition-colors focus-within:ring-2 focus-within:ring-primary ${
+                    className={`min-w-0 cursor-pointer rounded-lg border px-2 py-2.5 text-center transition-colors focus-within:ring-2 focus-within:ring-primary ${
                       selected
                         ? 'border-primary bg-primary/10 text-primary'
                         : 'border-line bg-surface-2 hover:border-primary/50'
@@ -386,7 +390,7 @@ export function PredictionCard({ className }) {
               })}
             </div>
             <p id="prediction-help" className="mt-2 text-xs text-muted">
-              Choose the total runs for the full over, including extras.
+              Include extras in your total.
             </p>
           </fieldset>
 
@@ -400,7 +404,7 @@ export function PredictionCard({ className }) {
                 <Clock3 size={15} aria-hidden="true" />
                 Submitting…
               </>
-            ) : 'Submit Prediction'}
+            ) : 'Submit prediction'}
           </button>
         </form>
       )}

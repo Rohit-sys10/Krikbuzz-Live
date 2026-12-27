@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
-import { LoaderCircle, Maximize2, Send, Sparkles, Trash2, X } from 'lucide-react'
+import { LoaderCircle, Maximize2, MessageCircle, Send, Trash2, X } from 'lucide-react'
 import { useStore } from 'zustand'
 import { useAuthStore } from '../stores/authStore.js'
 import { useMatchStore } from '../stores/matchStore.js'
@@ -7,7 +7,7 @@ import { ASK_QUESTION_LIMIT, createAskConversation } from '../stores/askConversa
 import { askSuggestions } from '../utils/askMatch.js'
 import { cn } from '../utils/format.js'
 
-const toolButton = 'inline-flex min-h-9 items-center gap-1.5 rounded-lg px-2 text-xs font-semibold text-muted hover:bg-surface-2 hover:text-foreground disabled:opacity-50'
+const toolButton = 'inline-flex min-h-11 items-center gap-1.5 rounded-lg px-2 text-xs font-semibold text-muted hover:bg-surface-2 hover:text-foreground disabled:opacity-50'
 
 export function AskMatch({ visible = true }) {
   const matchId = useMatchStore((state) => state.activeMatchId)
@@ -73,9 +73,9 @@ function AskConversation({ matchId, cycle, token, userId, cooldown, visible }) {
 
   return (
     <div className="min-w-0">
-      <div className="mb-2 flex flex-wrap justify-between gap-1">
+      <div className="mb-1.5 flex flex-wrap justify-between gap-1">
         <button ref={expandButton} type="button" className={toolButton} aria-haspopup="dialog" onClick={() => setExpanded(true)}>
-          <Maximize2 size={14} aria-hidden="true" /> Expand conversation
+          <Maximize2 size={14} aria-hidden="true" /> Expand
         </button>
         <ClearButton disabled={!conversation.turns.length && !draft} onClick={clear} />
       </div>
@@ -93,7 +93,7 @@ function AskConversation({ matchId, cycle, token, userId, cooldown, visible }) {
           <div className="flex max-h-[calc(100dvh-1.5rem)] min-w-0 flex-col overflow-y-auto p-3 sm:p-5">
             <header className="mb-3 flex flex-wrap items-center justify-between gap-1">
               <h2 id={headingId} className="flex items-center gap-2 font-display text-lg font-bold">
-                <Sparkles size={18} className="text-primary" aria-hidden="true" /> Ask the Match
+                <MessageCircle size={18} className="text-ai" aria-hidden="true" /> Ask the Match
               </h2>
               <div className="flex items-center gap-1">
                 <ClearButton disabled={!conversation.turns.length && !draft} onClick={clear} />
@@ -113,7 +113,7 @@ function AskConversation({ matchId, cycle, token, userId, cooldown, visible }) {
 function ClearButton({ disabled, onClick }) {
   return (
     <button type="button" className={toolButton} disabled={disabled} onClick={onClick}>
-      <Trash2 size={14} aria-hidden="true" /> Clear conversation
+      <Trash2 size={14} aria-hidden="true" /> Clear chat
     </button>
   )
 }
@@ -172,7 +172,7 @@ function ConversationView({
           tabIndex={0}
           className={cn(
             'min-w-0 overflow-y-auto overscroll-contain rounded-xl border border-line bg-surface-2/35 p-3 focus-visible:outline-primary',
-            expanded ? 'h-[min(48dvh,30rem)]' : 'h-52',
+            expanded ? 'min-h-36 max-h-[min(44dvh,28rem)]' : 'min-h-24 max-h-48',
           )}
           onScroll={() => {
             const node = list.current
@@ -197,9 +197,8 @@ function ConversationView({
               ))}
             </ol>
           ) : (
-            <div className="grid h-full place-content-center justify-items-center gap-2 text-center text-sm text-muted">
-              <Sparkles size={20} className="text-primary" aria-hidden="true" />
-              <p>{ready ? 'Ask about the recorded match, then follow up.' : 'Sign in to ask a question about the match.'}</p>
+            <div className="grid min-h-16 place-content-center justify-items-center gap-2 text-center text-sm text-muted">
+              <p>{ready ? 'Ask a question about the match.' : 'Sign in to ask a question about the match.'}</p>
             </div>
           )}
         </div>
@@ -214,7 +213,7 @@ function ConversationView({
           <button
             key={label}
             type="button"
-            className="btn btn-secondary min-h-8 px-2 text-xs disabled:opacity-50"
+            className="btn btn-secondary h-auto min-h-9 rounded-full px-2.5 py-1 text-xs disabled:opacity-50"
             disabled={!ready}
             onClick={() => {
               setDraft(question)
@@ -240,7 +239,7 @@ function ConversationView({
             aria-describedby={retrySeconds > 0 || offline ? noticeId : undefined}
           />
           <button type="submit" className="btn btn-primary shrink-0 disabled:opacity-50" aria-label="Send question"
-            disabled={sendingBlocked || !draft.trim()}>
+            disabled={sendingBlocked || !draft.trim()} aria-busy={pending}>
             <Send size={16} aria-hidden="true" />
           </button>
         </div>
@@ -259,14 +258,15 @@ export function AskTurn({ turn, canRetry, onRetry, latest }) {
   const ai = turn.status === 'verified'
   return (
     <li className="flex min-w-0 flex-col gap-2">
-      <p className="max-w-[92%] self-end whitespace-pre-wrap rounded-2xl rounded-br-md border border-primary/20 bg-primary/10 px-3 py-2 text-sm leading-relaxed [overflow-wrap:anywhere]">
+      <p className="max-w-[92%] self-end whitespace-pre-wrap rounded-lg rounded-br-sm bg-primary/10 px-3 py-2 text-sm leading-relaxed [overflow-wrap:anywhere]">
         <span className="sr-only">You: </span>{turn.question}
       </p>
-      <div className="min-w-0 max-w-[96%] self-start rounded-2xl rounded-bl-md border border-line bg-surface px-3 py-2.5">
-        <p className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-muted">
-          {ai ? <Sparkles size={13} className="shrink-0 text-primary" aria-hidden="true" /> : null}
-          <span>{pending ? 'Ask the Match' : turn.label}</span>
-        </p>
+      <div className="min-w-0 max-w-[96%] self-start rounded-lg rounded-bl-sm border border-line bg-surface px-3 py-2.5">
+        {!pending && (
+          <p className={cn('mb-1 flex items-center gap-1.5 text-xs font-semibold', ai ? 'text-ai' : 'text-muted')}>
+            {turn.label}
+          </p>
+        )}
         {pending ? (
           <p className="flex items-center gap-2 text-sm text-muted">
             <LoaderCircle size={15} className="shrink-0 motion-safe:animate-spin" aria-hidden="true" /> Checking match data…

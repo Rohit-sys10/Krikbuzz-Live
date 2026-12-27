@@ -53,8 +53,8 @@ it('uses the existing Axios API and allows ball delivery while an Ask request fa
 it('distinguishes verified answers, recorded fallback, unsupported questions and stale cycles', () => {
   const prefix = ' (cycle 2, innings 1, delivery 12): '
   expect(describeAskAnswer('Verified match data' + prefix + '3/1.', 2).label).toBe('Verified answer')
-  expect(describeAskAnswer('Match data' + prefix + '3/1.', 2).label).toBe('Recorded-data fallback')
-  expect(describeAskAnswer('Match data' + prefix + '3/1.', 1).label).toBe('Match cycle changed')
+  expect(describeAskAnswer('Match data' + prefix + '3/1.', 2).label).toBe('Answer from match data')
+  expect(describeAskAnswer('Match data' + prefix + '3/1.', 1).label).toBe('Match restarted')
   expect(describeAskAnswer('I can answer questions about the score.', 2).label).toBe('Unsupported question')
 })
 

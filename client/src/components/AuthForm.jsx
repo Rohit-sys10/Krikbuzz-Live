@@ -7,25 +7,19 @@ import { validateAuthForm } from '../utils/validation.js'
 
 const COPY = {
   'fan-login': {
-    eyebrow: 'Fan access',
-    title: 'Welcome back',
-    subtitle: 'Sign in to follow every ball of the demo match.',
-    submit: 'Login',
-    submitting: 'Signing in...',
+    title: 'Sign in',
+    submit: 'Sign in',
+    submitting: 'Signing in…',
   },
   'fan-signup': {
-    eyebrow: 'Join the stands',
-    title: 'Create your fan account',
-    subtitle: 'Create an account to follow the live match centre.',
-    submit: 'Create Account',
-    submitting: 'Creating account...',
+    title: 'Create a fan account',
+    submit: 'Create account',
+    submitting: 'Creating account…',
   },
   'admin-login': {
-    eyebrow: 'Administrator access',
-    title: 'Administrator login',
-    subtitle: 'Restricted to match operators. Fan accounts cannot use this form.',
-    submit: 'Administrator Login',
-    submitting: 'Verifying access...',
+    title: 'Administrator sign in',
+    submit: 'Sign in',
+    submitting: 'Signing in…',
   },
 }
 
@@ -108,7 +102,9 @@ export function AuthForm({ mode }) {
     } catch (error) {
       setErrors(getFieldErrors(error))
       setServerError(
-        getApiErrorMessage(error, isAdminLogin ? 'Administrator login failed.' : 'Authentication failed.'),
+        getApiErrorMessage(error, isSignup
+          ? 'Could not create your account. Please try again.'
+          : isAdminLogin ? 'Administrator sign-in failed.' : 'Could not sign in. Please try again.'),
       )
     } finally {
       setSubmitting(false)
@@ -120,14 +116,9 @@ export function AuthForm({ mode }) {
   return (
     <div>
       <header className="mb-7">
-        <p className="eyebrow flex items-center gap-2 text-primary">
-          {isAdminLogin && <ShieldCheck size={13} aria-hidden="true" />}
-          {copy.eyebrow}
-        </p>
         <h1 id={headingId} className="mt-2 text-3xl font-extrabold leading-tight sm:text-[2rem]">
           {copy.title}
         </h1>
-        <p className="mt-2 text-sm leading-relaxed text-muted">{copy.subtitle}</p>
       </header>
 
       {serverError && (
@@ -278,7 +269,7 @@ export function AuthForm({ mode }) {
           </div>
         )}
 
-        <button type="submit" className="btn btn-primary mt-2 w-full" disabled={submitting}>
+        <button type="submit" className="btn btn-primary mt-2 w-full" aria-busy={submitting} disabled={submitting}>
           {submitting ? (
             <>
               <Loader2 size={17} className="animate-spin" aria-hidden="true" />
@@ -304,7 +295,7 @@ export function AuthForm({ mode }) {
               className="inline-flex w-fit items-center gap-1.5 text-xs font-medium text-muted transition-colors hover:text-foreground"
             >
               <ShieldCheck size={14} aria-hidden="true" />
-              Administrator login
+              Administrator sign in
             </Link>
           </>
         )}
@@ -314,14 +305,14 @@ export function AuthForm({ mode }) {
             <p className="text-muted">
               Already have an account?{' '}
               <Link to="/login" className="font-semibold text-primary hover:underline">
-                Log in
+                Sign in
               </Link>
             </p>
             <p className="flex items-center gap-1.5 text-xs text-muted">
               <ShieldCheck size={13} aria-hidden="true" />
               Administrator?{' '}
               <Link to="/admin/login" className="font-medium text-muted underline-offset-2 hover:text-foreground hover:underline">
-                Use the admin portal
+                Administrator sign in
               </Link>
             </p>
           </>
@@ -329,16 +320,12 @@ export function AuthForm({ mode }) {
 
         {mode === 'admin-login' && (
           <>
-            <p className="text-xs leading-relaxed text-muted">
-              Administrator accounts are provisioned on the server only. Public signup always creates a
-              fan account.
-            </p>
             <Link
               to="/login"
               className="inline-flex w-fit items-center gap-1.5 text-sm font-medium text-muted transition-colors hover:text-foreground"
             >
               <ArrowLeft size={15} aria-hidden="true" />
-              Return to Fan Login
+              Back to fan sign in
             </Link>
           </>
         )}

@@ -30,7 +30,7 @@ export default function App() {
         path="/dashboard"
         element={
           <ProtectedRoute>
-            <Suspense fallback={<p className="p-5 text-sm text-muted" role="status">Loading dashboard...</p>}>
+            <Suspense fallback={<p className="p-5 text-sm text-muted" role="status">Loading match centre…</p>}>
               <DashboardPage />
             </Suspense>
           </ProtectedRoute>

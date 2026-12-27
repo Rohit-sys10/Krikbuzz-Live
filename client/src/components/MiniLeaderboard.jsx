@@ -3,12 +3,14 @@ import { AlertCircle, RefreshCw, Trophy } from 'lucide-react'
 import { fetchMatchLeaderboard } from '../services/matchApi.js'
 import { useAuthStore } from '../stores/authStore.js'
 import { useMatchStore } from '../stores/matchStore.js'
-import { getApiErrorMessage } from '../utils/format.js'
+import { getApiErrorMessage, getInitials } from '../utils/format.js'
 import { SectionCard } from './SectionCard.jsx'
 import { StatusBadge } from './StatusBadge.jsx'
+import { TeamBadge } from './TeamBadge.jsx'
 
 export function MiniLeaderboard({ className }) {
   const matchId = useMatchStore((state) => state.activeMatchId)
+  const teams = useMatchStore((state) => state.currentMatch?.teams)
   const refreshRevision = useMatchStore((state) => state.leaderboardRefreshRevision)
   const userId = useAuthStore((state) => state.user?.id)
   const [leaderboard, setLeaderboard] = useState([])
@@ -64,7 +66,7 @@ export function MiniLeaderboard({ className }) {
     ? 'Updating'
     : loadStatus === 'error'
       ? 'Unavailable'
-      : 'Live'
+      : ''
   const badgeTone = loadStatus === 'error' ? 'warning' : 'primary'
 
   return (
@@ -72,9 +74,17 @@ export function MiniLeaderboard({ className }) {
       id="leaderboard"
       title="Leaderboard"
       icon={Trophy}
+      bodyClassName="sm:py-3.5"
       className={className}
-      action={<StatusBadge tone={badgeTone}>{badgeLabel}</StatusBadge>}
+      action={badgeLabel && <StatusBadge tone={badgeTone}>{badgeLabel}</StatusBadge>}
     >
+      {teams?.length === 2 && (
+        <div className="mb-2 flex items-center gap-2 text-xs text-muted">
+          <TeamBadge team={teams[0]} compact showCode decorative={false} />
+          <span>vs</span>
+          <TeamBadge team={teams[1]} compact showCode decorative={false} />
+        </div>
+      )}
       {loadStatus === 'loading' && rows.length === 0 && (
         <p className="text-sm text-muted" role="status">Loading leaderboard…</p>
       )}
@@ -98,13 +108,13 @@ export function MiniLeaderboard({ className }) {
 
       {loadStatus === 'ready' && rows.length === 0 && (
         <p className="rounded-lg border border-dashed border-line p-4 text-sm leading-relaxed text-muted" role="status">
-          No settled predictions yet. Rankings will appear after the first over is scored.
+          Rankings appear after the first scored prediction.
         </p>
       )}
 
       {rows.length > 0 && (
         <ol
-          className="max-h-64 space-y-2 overflow-y-auto pr-1"
+          className="max-h-72 divide-y divide-line overflow-y-auto pr-1"
           tabIndex={0}
           aria-label="Match leaderboard rankings"
         >
@@ -114,23 +124,31 @@ export function MiniLeaderboard({ className }) {
               <li
                 key={entry.user.id}
                 aria-current={isCurrentUser ? 'true' : undefined}
-                className={`grid min-w-0 grid-cols-[1.75rem_minmax(0,1fr)_auto] items-center gap-2 rounded-xl border px-3 py-2 ${
+                className={`grid min-w-0 grid-cols-[1.5rem_1.75rem_minmax(0,1fr)_auto] items-center gap-2 px-1.5 py-2 ${
                   isCurrentUser
-                    ? 'border-primary/40 bg-primary/10'
-                    : 'border-line bg-surface-2'
+                    ? 'bg-primary/10'
+                    : ''
                 }`}
               >
-                <span className="font-display text-sm font-bold text-muted">{entry.rank}</span>
+                <span
+                  className="text-center font-display text-sm font-extrabold tabular-nums text-muted"
+                  style={{ color: ['#efc875', '#c4d6e4', '#dfa383'][entry.rank - 1] }}
+                >
+                  {entry.rank}
+                </span>
+                <span className="grid size-7 place-items-center rounded-full bg-surface-2 text-[10px] font-bold text-muted" aria-hidden="true">
+                  {getInitials(entry.user.name)}
+                </span>
                 <div className="min-w-0">
                   <p className="truncate text-sm font-semibold" title={entry.user.name}>
                     {entry.user.name}
-                    {isCurrentUser && <span className="sr-only">, your ranking</span>}
+                    {isCurrentUser && <span className="ml-1 text-xs font-medium text-primary">(You)</span>}
                   </p>
                   <p className="text-xs text-muted">
-                    {entry.correctPredictionCount} correct of {entry.predictionCount}
+                    {entry.correctPredictionCount}/{entry.predictionCount} correct
                   </p>
                 </div>
-                <p className="whitespace-nowrap text-right text-sm font-bold text-primary">
+                <p className="whitespace-nowrap text-right font-display text-base font-extrabold tabular-nums text-foreground">
                   {entry.totalPoints}
                   <span className="ml-1 text-[10px] font-medium text-muted">pts</span>
                 </p>

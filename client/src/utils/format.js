@@ -17,7 +17,7 @@ export function getApiErrorMessage(error, fallback = 'Something went wrong. Plea
     return error.response.data.error.message
   }
   if (error?.code === 'ECONNABORTED') {
-    return 'The server took too long to respond. Please try again.'
+    return 'The server is taking longer than expected. Please try again.'
   }
   if (!error?.response) {
     return 'Unable to reach the server. Check your connection and try again.'

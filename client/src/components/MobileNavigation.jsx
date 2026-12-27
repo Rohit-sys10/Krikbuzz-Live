@@ -1,15 +1,16 @@
-import { Activity, MessageSquare, Sparkles, Target, Trophy } from 'lucide-react'
+import { MessageCircle, MessagesSquare, Target, Trophy } from 'lucide-react'
 import { cn } from '../utils/format.js'
+import { BrandMark } from './Logo.jsx'
 
 const ITEMS = [
-  { key: 'live-match', label: 'Match', icon: Activity, action: { type: 'navigate', id: 'live-match' } },
-  { key: 'predictions', label: 'Predict', icon: Target, action: { type: 'navigate', id: 'predictions' } },
-  { key: 'chat', label: 'Fan Chat', icon: MessageSquare, action: { type: 'interaction', tab: 'chat' } },
-  { key: 'ask', label: 'Ask', icon: Sparkles, action: { type: 'interaction', tab: 'ask' } },
-  { key: 'leaderboard', label: 'Ranks', icon: Trophy, action: { type: 'navigate', id: 'leaderboard' } },
+  { key: 'live-match', label: 'Match', icon: BrandMark, iconSize: 24 },
+  { key: 'predictions', label: 'Predict', icon: Target },
+  { key: 'chat', label: 'Fan Chat', icon: MessagesSquare },
+  { key: 'ask', label: 'Ask', icon: MessageCircle },
+  { key: 'leaderboard', label: 'Ranks', icon: Trophy },
 ]
 
-export function MobileNavigation({ activeKey, onNavigate, onOpenInteraction }) {
+export function MobileNavigation({ activeKey, onNavigate }) {
   return (
     <nav
       aria-label="Primary"
@@ -23,12 +24,8 @@ export function MobileNavigation({ activeKey, onNavigate, onOpenInteraction }) {
             <li key={item.key}>
               <button
                 type="button"
-                aria-current={isActive ? 'page' : undefined}
-                onClick={() =>
-                  item.action.type === 'interaction'
-                    ? onOpenInteraction(item.action.tab)
-                    : onNavigate(item.action.id)
-                }
+                aria-current={isActive ? 'location' : undefined}
+                onClick={() => onNavigate(item.key)}
                 className={cn(
                   'flex min-h-16 w-full flex-col items-center justify-center gap-1 px-1 py-2 text-[11px] font-semibold transition-colors',
                   isActive ? 'text-primary' : 'text-muted hover:text-foreground',
@@ -40,7 +37,7 @@ export function MobileNavigation({ activeKey, onNavigate, onOpenInteraction }) {
                     isActive && 'bg-primary/15',
                   )}
                 >
-                  <Icon size={18} aria-hidden="true" />
+                  <Icon size={item.iconSize ?? 18} aria-hidden="true" />
                 </span>
                 {item.label}
               </button>

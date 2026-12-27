@@ -21,7 +21,7 @@ export function validateAuthForm(mode, values) {
   if (!values.password) {
     errors.password = 'Password is required.'
   } else if (new TextEncoder().encode(values.password).length > 72) {
-    errors.password = 'Password must be at most 72 UTF-8 bytes.'
+    errors.password = 'Use a shorter password. The limit is 72 bytes, and some characters use more than one byte.'
   } else if (isSignup) {
     if (values.password.length < 8) errors.password = 'Password must be at least 8 characters.'
     else if (!/[A-Za-z]/.test(values.password) || !/[0-9]/.test(values.password)) {

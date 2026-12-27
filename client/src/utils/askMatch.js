@@ -6,10 +6,10 @@ export function describeAskAnswer(answer, cycle, status) {
   const snapshot = /^(Verified match data|Match data) \(cycle (\d+), innings \d+, delivery \d+\):/.exec(answer)
   if (snapshot) {
     if (Number(snapshot[2]) !== cycle) {
-      return { label: 'Match cycle changed', text: 'Ask again for the current cycle.' }
+      return { label: 'Match restarted', text: 'Ask again about the current match.' }
     }
     return {
-      label: snapshot[1] === 'Match data' ? 'Recorded-data fallback' : 'Verified answer',
+      label: snapshot[1] === 'Match data' ? 'Answer from match data' : 'Verified answer',
       text: answer,
     }
   }
@@ -35,8 +35,8 @@ export function presentAskReply(data, cycle) {
   })
   if (data.status === 'reset' || (Number.isSafeInteger(snapshot?.cycle) && snapshot.cycle !== cycle)) {
     return {
-      status: 'reset', label: 'Conversation expired',
-      text: 'Retry your question to start a new conversation about the current match.',
+      status: 'reset', label: 'Chat context expired',
+      text: 'Retry your question to start a new conversation.',
     }
   }
   const answered = ['verified', 'fallback'].includes(data.status) || (!data.status && legacy)
@@ -48,12 +48,11 @@ export function presentAskReply(data, cycle) {
   const metadata = [
     ['Innings', snapshot?.innings, 1],
     ['Over', snapshot?.over, 1],
-    ['Delivery', snapshot?.seq, 0],
   ].filter(([, value, min]) => Number.isSafeInteger(value) && value >= min)
     .map(([label, value]) => `${label} ${value}`)
   return {
     status: ai ? 'verified' : 'fallback',
-    label: ai ? 'AI-assisted answer' : 'Recorded-data fallback',
+    label: ai ? 'AI-assisted answer' : 'Answer from match data',
     text: data.answer.replace(prefix, ''),
     metadata,
   }

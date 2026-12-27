@@ -9,7 +9,7 @@ function SessionLoader() {
       <Logo size="lg" />
       <p className="inline-flex items-center gap-2 text-sm text-muted" role="status">
         <Loader2 size={16} className="animate-spin text-primary" aria-hidden="true" />
-        Restoring your session...
+        Restoring your session…
       </p>
     </div>
   )

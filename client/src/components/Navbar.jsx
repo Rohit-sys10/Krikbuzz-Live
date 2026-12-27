@@ -1,50 +1,43 @@
 import { LogOut, ShieldCheck } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { useAuthStore } from '../stores/authStore.js'
-import { useMatchStore } from '../stores/matchStore.js'
 import { cn, getInitials } from '../utils/format.js'
-import { getSyncPresentation } from '../utils/matchView.js'
 import { Logo } from './Logo.jsx'
-import { StatusBadge } from './StatusBadge.jsx'
 
 const NAV_ITEMS = [
-  { id: 'live-match', label: 'Live Match' },
+  { id: 'live-match', label: 'Match' },
   { id: 'scorecard', label: 'Scorecard' },
   { id: 'commentary', label: 'Commentary' },
   { id: 'predictions', label: 'Predictions' },
   { id: 'leaderboard', label: 'Leaderboard' },
-  { label: 'Fan Chat', interaction: 'chat' },
-  { label: 'Ask the Match', interaction: 'ask' },
+  { id: 'chat', label: 'Fan Chat' },
+  { id: 'ask', label: 'Ask the Match' },
 ]
 
-export function Navbar({ onNavigate, onOpenInteraction }) {
+export function Navbar({ activeNav, onNavigate }) {
   const user = useAuthStore((state) => state.user)
   const logout = useAuthStore((state) => state.logout)
-  const match = useMatchStore((state) => state.currentMatch)
-  const syncStatus = useMatchStore((state) => state.syncStatus)
-  const isSyncing = useMatchStore((state) => state.isSyncing)
-  const error = useMatchStore((state) => state.error)
   const isAdmin = user?.role === 'admin'
-  const syncPresentation = getSyncPresentation(match, syncStatus, isSyncing)
 
   const linkClass =
-    'inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-2 text-[13px] font-medium text-muted transition-colors hover:bg-surface/70 hover:text-foreground'
+    'inline-flex min-h-11 items-center gap-1.5 whitespace-nowrap rounded-lg px-2 text-xs focus-visible:-outline-offset-2 lg:px-2.5 lg:text-[13px] font-semibold text-muted transition-colors hover:bg-surface-2 hover:text-foreground'
 
   return (
     <header className="sticky top-0 z-40 border-b border-line bg-background/90 backdrop-blur-md">
-      <div className="mx-auto flex h-16 max-w-[1500px] items-center justify-between gap-3 px-4 sm:px-6 lg:px-8">
-        <Link to="/dashboard" aria-label="Krikbuzz Live dashboard" className="shrink-0 rounded-lg">
-          <Logo compactOnMobile />
+      <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-x-3 px-4 sm:px-6 lg:px-8 xl:flex-nowrap xl:gap-x-5">
+        <Link to="/dashboard" aria-label="Krikbuzz Live dashboard" className="inline-flex h-16 shrink-0 items-center rounded-lg">
+          <Logo />
         </Link>
 
-        <nav aria-label="Dashboard sections" className="hidden min-w-0 overflow-x-auto lg:block">
-          <ul className="flex w-max items-center gap-0.5 px-1 py-1">
+        <nav aria-label="Dashboard sections" className="order-last w-full min-w-0 overflow-x-auto border-t border-line xl:order-0 xl:w-auto xl:border-t-0">
+          <ul className="flex w-max items-center gap-0.5 px-1">
             {NAV_ITEMS.map((item) => (
-              <li key={item.label}>
+              <li key={item.label} className={item.id === 'scorecard' || item.id === 'commentary' ? undefined : 'hidden lg:block'}>
                 <button
                   type="button"
-                  className={linkClass}
-                  onClick={() => (item.interaction ? onOpenInteraction(item.interaction) : onNavigate(item.id))}
+                  aria-current={activeNav === item.id ? 'location' : undefined}
+                  className={cn(linkClass, activeNav === item.id && 'bg-primary/10 text-primary')}
+                  onClick={() => onNavigate(item.id)}
                 >
                   {item.label}
                 </button>
@@ -54,11 +47,12 @@ export function Navbar({ onNavigate, onOpenInteraction }) {
               <li>
                 <button
                   type="button"
-                  className={cn(linkClass, 'text-warning hover:text-warning')}
+                  aria-current={activeNav === 'admin' ? 'location' : undefined}
+                  className={cn(linkClass, 'text-warning hover:text-warning', activeNav === 'admin' && 'bg-warning/10')}
                   onClick={() => onNavigate('admin')}
                 >
                   <ShieldCheck size={14} aria-hidden="true" />
-                  Admin Controls
+                  Controls
                 </button>
               </li>
             )}
@@ -66,14 +60,6 @@ export function Navbar({ onNavigate, onOpenInteraction }) {
         </nav>
 
         <div className="flex shrink-0 items-center gap-2 sm:gap-3">
-          <StatusBadge
-            tone={syncPresentation.tone}
-            dot
-            title={error || 'Match score synchronization status'}
-          >
-            {syncPresentation.label}
-          </StatusBadge>
-
           <div className="flex items-center gap-2">
             <span
               className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-line bg-surface text-xs font-bold text-primary"
@@ -82,7 +68,7 @@ export function Navbar({ onNavigate, onOpenInteraction }) {
               {getInitials(user?.name)}
             </span>
             <span className="hidden leading-tight md:block">
-              <span className="block max-w-[140px] truncate text-[13px] font-semibold">{user?.name}</span>
+              <span className="block max-w-[100px] truncate text-[13px] font-semibold">{user?.name}</span>
               <span className="block text-[10px] font-semibold uppercase tracking-[0.1em] text-muted">
                 {isAdmin ? 'Administrator' : 'Fan'}
               </span>
@@ -96,7 +82,7 @@ export function Navbar({ onNavigate, onOpenInteraction }) {
             type="button"
             onClick={logout}
             title="Log out"
-            className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-line bg-surface-2 text-muted transition-colors hover:border-danger/50 hover:text-danger"
+            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-line bg-surface-2 text-muted transition-colors hover:border-danger/50 hover:text-danger"
           >
             <LogOut size={17} aria-hidden="true" />
             <span className="sr-only">Log out</span>

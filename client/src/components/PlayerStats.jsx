@@ -2,10 +2,11 @@ import { ClipboardList } from 'lucide-react'
 import { useMatchView } from '../hooks/useMatchView.js'
 import { SectionCard } from './SectionCard.jsx'
 import { StatusBadge } from './StatusBadge.jsx'
+import { TeamBadge } from './TeamBadge.jsx'
 
 const headCell =
-  'px-1.5 py-2 text-[11px] font-semibold uppercase tracking-[0.06em] text-muted sm:px-2'
-const bodyCell = 'border-t border-line px-1.5 py-2.5 tabular-nums sm:px-2'
+  'bg-surface-2 px-1.5 py-1.5 text-xs font-semibold text-foreground/85 sm:px-2.5'
+const bodyCell = 'border-t border-line/75 px-1.5 py-1.5 tabular-nums sm:px-2.5'
 
 export function PlayerStats({ className }) {
   const view = useMatchView()
@@ -19,17 +20,18 @@ export function PlayerStats({ className }) {
       className={className}
       action={<StatusBadge tone="neutral">{view.inningsLabel}</StatusBadge>}
     >
-      <div className="space-y-5">
+      <div className="space-y-4">
         <div>
-          <h3 className="mb-2 text-sm font-semibold">
-            Batting <span className="font-normal text-muted">· {view.battingTeam?.name ?? '—'}</span>
+          <h3 className="mb-2 flex items-center gap-2 text-sm font-semibold">
+            <TeamBadge team={view.battingTeam} showCode />
+            <span>Batting <span className="font-normal text-muted">· {view.battingTeam?.name ?? '—'}</span></span>
           </h3>
           {view.battingRows.length === 0 ? (
             <p className="rounded-lg border border-dashed border-line p-3 text-sm text-muted" role="status">
-              No batting figures recorded in this innings yet.
+              No batting figures yet.
             </p>
           ) : (
-            <table className="w-full border-collapse text-left text-[12px] sm:text-[13px]">
+            <table className="w-full border-collapse text-left text-xs sm:text-[13px] [overflow-wrap:anywhere]">
               <caption className="sr-only">
                 Batting figures for {view.battingTeam?.name ?? 'the batting team'} in {view.inningsLabel}
               </caption>
@@ -47,10 +49,10 @@ export function PlayerStats({ className }) {
                 {view.battingRows.map((player) => (
                   <tr key={player.id}>
                     <th scope="row" className={`${bodyCell} text-left font-semibold`}>
-                      <span className="block leading-tight">{player.name}</span>
+                      <span className={player.onStrike ? 'block leading-tight text-primary' : 'block leading-tight'}>{player.name}</span>
                       {player.atCrease && (
-                        <span className="block text-[11px] font-normal text-muted">
-                          {player.onStrike ? 'Striker · not out' : 'At crease · not out'}
+                        <span className="block text-[11px] font-medium text-muted">
+                          {player.onStrike ? 'On strike' : 'At the crease'}
                         </span>
                       )}
                     </th>
@@ -67,15 +69,16 @@ export function PlayerStats({ className }) {
         </div>
 
         <div>
-          <h3 className="mb-2 text-sm font-semibold">
-            Bowling <span className="font-normal text-muted">· {view.bowlingTeam?.name ?? '—'}</span>
+          <h3 className="mb-2 flex items-center gap-2 text-sm font-semibold">
+            <TeamBadge team={view.bowlingTeam} showCode />
+            <span>Bowling <span className="font-normal text-muted">· {view.bowlingTeam?.name ?? '—'}</span></span>
           </h3>
           {view.bowlingRows.length === 0 ? (
             <p className="rounded-lg border border-dashed border-line p-3 text-sm text-muted" role="status">
-              No bowling figures recorded in this innings yet.
+              No bowling figures yet.
             </p>
           ) : (
-            <table className="w-full border-collapse text-left text-[12px] sm:text-[13px]">
+            <table className="w-full border-collapse text-left text-xs sm:text-[13px] [overflow-wrap:anywhere]">
               <caption className="sr-only">
                 Bowling figures for {view.bowlingTeam?.name ?? 'the bowling team'} in {view.inningsLabel}
               </caption>
@@ -92,7 +95,8 @@ export function PlayerStats({ className }) {
                 {view.bowlingRows.map((player) => (
                   <tr key={player.id}>
                     <th scope="row" className={`${bodyCell} text-left font-semibold`}>
-                      {player.name}
+                      <span className="block leading-tight">{player.name}</span>
+                      {view.currentBowler?.id === player.id && <span className="block text-[11px] font-medium text-primary">Bowling now</span>}
                     </th>
                     <td className={`${bodyCell} text-right text-muted`}>{player.overs}</td>
                     <td className={`${bodyCell} text-right text-muted`}>{player.runs}</td>

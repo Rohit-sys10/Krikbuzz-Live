@@ -66,26 +66,53 @@ export function groupCommentaryBalls(balls) {
 }
 
 export function getBallDescription(ball) {
-  const players = `${ball.bowler.name} to ${ball.batter.name}`
   if (ball.commentary) return ball.commentary
-  if (ball.isWicket) return `${players}: wicket (${ball.dismissalType}).`
+  if (ball.isWicket) return `Wicket, ${ball.dismissalType}.`
   if (ball.extraType) {
-    return `${players}: ${ball.extraType}, ${ball.totalRuns} total run${ball.totalRuns === 1 ? '' : 's'}.`
+    const extraLabels = { wide: 'Wide', 'no-ball': 'No-ball', bye: 'Bye', 'leg-bye': 'Leg bye' }
+    return `${extraLabels[ball.extraType] ?? ball.extraType}, ${ball.totalRuns} run${ball.totalRuns === 1 ? '' : 's'} in total.`
   }
-  if (ball.batRuns === 0) return `${players}: no run.`
-  return `${players}: ${ball.batRuns} run${ball.batRuns === 1 ? '' : 's'}.`
+  if (ball.batRuns === 0) return 'Dot ball.'
+  return `${ball.batRuns} run${ball.batRuns === 1 ? '' : 's'} off the bat.`
 }
 
-export function getSyncPresentation(match, syncStatus, isSyncing) {
+export function getSyncPresentation(match, syncStatus, isSyncing, paused) {
   if (syncStatus === 'error') return { tone: 'danger', label: 'Match unavailable' }
   if (syncStatus === 'offline') return { tone: 'neutral', label: 'Offline' }
   if (syncStatus === 'reconnecting') return { tone: 'warning', label: 'Reconnecting' }
-  if (syncStatus === 'synchronizing') return { tone: 'warning', label: 'Synchronizing' }
+  if (syncStatus === 'synchronizing') return { tone: 'warning', label: 'Catching up' }
   if (isSyncing) return { tone: 'neutral', label: match ? 'Updating' : 'Connecting' }
-  if (match?.status === 'live') return { tone: 'primary', label: 'Live simulation' }
-  if (match?.status === 'completed') return { tone: 'neutral', label: 'Match completed' }
-  if (match) return { tone: 'warning', label: 'Awaiting first delivery' }
-  return { tone: 'neutral', label: 'Connecting' }
+  return match ? getMatchPresentation(match, paused) : { tone: 'neutral', label: 'Connecting' }
+}
+
+export function getMatchPresentation(match, paused) {
+  if (match.status === 'completed') return { tone: 'neutral', label: 'Completed' }
+  if (paused) return { tone: 'warning', label: 'Paused' }
+  if (match.status === 'live') {
+    return paused === false
+      ? { tone: 'primary', label: 'Live' }
+      : { tone: 'neutral', label: 'Score available' }
+  }
+  return { tone: 'neutral', label: 'Upcoming' }
+}
+
+export function matchErrorCopy(error) {
+  if (error.startsWith('A missing match sequence was detected') || error === 'The live sequence needs to be restored.') {
+    return 'Some score updates were missed. Reconnecting…'
+  }
+  if (error === 'The live connection did not finish synchronizing.') {
+    return 'Score updates are taking longer than expected.'
+  }
+  return error
+}
+
+export function getDeliveryTone(ball) {
+  if (ball.isWicket) return 'border-danger/40 bg-danger/10 text-danger'
+  if (ball.extraType) return 'border-warning/40 bg-warning/10 text-warning'
+  if (ball.batRuns === 6) return 'border-six/40 bg-six/10 text-six'
+  if (ball.batRuns === 4) return 'border-four/40 bg-four/10 text-four'
+  if (ball.totalRuns === 1) return 'border-primary/30 bg-primary/10 text-primary'
+  return ball.totalRuns === 0 ? 'border-line bg-surface text-muted' : 'border-line bg-surface text-foreground'
 }
 
 export function createMatchView(match, balls = []) {
@@ -178,7 +205,7 @@ export function createMatchView(match, balls = []) {
     ballsRemaining,
     requiredRunRate: requiredRunRate === null ? '—' : requiredRunRate.toFixed(2),
     chaseEquation: target === null
-      ? 'Chase details will appear in the second innings.'
+      ? ''
       : `Need ${runsNeeded} off ${ballsRemaining} balls`,
     batters: [
       { player: match.striker, stats: strikerStats?.batting, onStrike: true },
