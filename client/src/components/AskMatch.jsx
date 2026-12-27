@@ -6,8 +6,12 @@ import { useMatchStore } from '../stores/matchStore.js'
 import { ASK_QUESTION_LIMIT, createAskConversation } from '../stores/askConversation.js'
 import { askSuggestions } from '../utils/askMatch.js'
 import { cn } from '../utils/format.js'
+import { SectionCard } from './SectionCard.jsx'
 
-const toolButton = 'inline-flex min-h-11 items-center gap-1.5 rounded-lg px-2 text-xs font-semibold text-muted hover:bg-surface-2 hover:text-foreground disabled:opacity-50'
+const toolButton = 'inline-flex min-h-11 items-center gap-1.5 lg:min-h-9 rounded-lg px-2 text-xs font-semibold text-muted hover:bg-surface-2 hover:text-foreground disabled:opacity-50'
+
+const headerTool = 'min-w-10 justify-center'
+const headerToolLabel = 'sr-only sm:not-sr-only lg:sr-only xl:not-sr-only'
 
 export function AskMatch({ visible = true }) {
   const matchId = useMatchStore((state) => state.activeMatchId)
@@ -72,13 +76,28 @@ function AskConversation({ matchId, cycle, token, userId, cooldown, visible }) {
   }
 
   return (
-    <div className="min-w-0">
-      <div className="mb-1.5 flex flex-wrap justify-between gap-1">
-        <button ref={expandButton} type="button" className={toolButton} aria-haspopup="dialog" onClick={() => setExpanded(true)}>
-          <Maximize2 size={14} aria-hidden="true" /> Expand
-        </button>
-        <ClearButton disabled={!conversation.turns.length && !draft} onClick={clear} />
-      </div>
+    <SectionCard
+      id="ask"
+      title="Ask the Match"
+      icon={MessageCircle}
+      className="dashboard-fill [&_.card-header]:gap-2"
+      bodyClassName="lg:flex lg:flex-col lg:py-3"
+      action={
+        <>
+          <button
+            ref={expandButton}
+            type="button"
+            className={cn(toolButton, headerTool)}
+            aria-haspopup="dialog"
+            onClick={() => setExpanded(true)}
+          >
+            <Maximize2 size={14} aria-hidden="true" />
+            <span className={headerToolLabel}>Expand</span>
+          </button>
+          <ClearButton compact disabled={!conversation.turns.length && !draft} onClick={clear} />
+        </>
+      }
+    >
       <ConversationView {...common} visible={visible && !expanded} />
       <dialog
         ref={dialog}
@@ -106,14 +125,15 @@ function AskConversation({ matchId, cycle, token, userId, cooldown, visible }) {
           </div>
         )}
       </dialog>
-    </div>
+    </SectionCard>
   )
 }
 
-function ClearButton({ disabled, onClick }) {
+function ClearButton({ compact = false, disabled, onClick }) {
   return (
-    <button type="button" className={toolButton} disabled={disabled} onClick={onClick}>
-      <Trash2 size={14} aria-hidden="true" /> Clear chat
+    <button type="button" className={cn(toolButton, compact && headerTool)} disabled={disabled} onClick={onClick}>
+      <Trash2 size={14} aria-hidden="true" />
+      <span className={compact ? headerToolLabel : undefined}>Clear chat</span>
     </button>
   )
 }
@@ -161,8 +181,8 @@ function ConversationView({
   }, [turns, visible])
 
   return (
-    <div className="min-w-0">
-      <div className="relative">
+    <div className={cn('min-w-0', !expanded && 'lg:flex lg:grow lg:flex-col')}>
+      <div className={cn('relative', !expanded && 'lg:flex lg:grow lg:flex-col')}>
         <div
           ref={list}
           aria-label="Private Ask the Match conversation"
@@ -172,7 +192,7 @@ function ConversationView({
           tabIndex={0}
           className={cn(
             'min-w-0 overflow-y-auto overscroll-contain rounded-xl border border-line bg-surface-2/35 p-3 focus-visible:outline-primary',
-            expanded ? 'min-h-36 max-h-[min(44dvh,28rem)]' : 'min-h-24 max-h-48',
+            expanded ? 'min-h-36 max-h-[min(44dvh,28rem)]' : 'min-h-24 max-h-48 lg:min-h-16 lg:max-h-40 lg:grow lg:p-2.5',
           )}
           onScroll={() => {
             const node = list.current
@@ -197,7 +217,7 @@ function ConversationView({
               ))}
             </ol>
           ) : (
-            <div className="grid min-h-16 place-content-center justify-items-center gap-2 text-center text-sm text-muted">
+            <div className="grid min-h-16 place-content-center justify-items-center gap-2 text-center text-sm text-muted lg:min-h-10">
               <p>{ready ? 'Ask a question about the match.' : 'Sign in to ask a question about the match.'}</p>
             </div>
           )}
@@ -208,7 +228,7 @@ function ConversationView({
           </button>
         )}
       </div>
-      <div className="mt-3 flex flex-wrap gap-1.5" role="group" aria-label="Suggested questions">
+      <div className="mt-3 flex flex-wrap gap-1.5 lg:mt-2" role="group" aria-label="Suggested questions">
         {suggestions.map(([label, question]) => (
           <button
             key={label}
@@ -224,7 +244,7 @@ function ConversationView({
           </button>
         ))}
       </div>
-      <form className="mt-3" onSubmit={submit}>
+      <form className="mt-3 lg:mt-2" onSubmit={submit}>
         <label htmlFor={inputId} className="sr-only">Ask a question about the match</label>
         <div className="flex min-w-0 items-center gap-2">
           <input

@@ -41,9 +41,10 @@ export function Scoreboard({ className }) {
       id="live-match"
       title="Match overview"
       className={cn("[&>.card]:border-primary/25", className)}
+      bodyClassName="lg:flex lg:flex-col"
       action={<span className="text-xs text-muted">{view.inningsLabel}</span>}
     >
-      <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-lg border-l-2 border-primary bg-primary/5 px-3 py-3 sm:gap-5 sm:px-4">
+      <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-lg border-l-2 border-primary bg-primary/5 px-3 py-3 sm:gap-5 sm:px-4 lg:grow lg:py-4">
         <div className="flex min-w-0 flex-wrap items-center gap-2 sm:flex-nowrap sm:gap-3">
           <TeamBadge team={battingTeam} showCode />
           <div className="min-w-0">
@@ -122,7 +123,7 @@ export function Scoreboard({ className }) {
         </p>
       )}
 
-      <CurrentOver className="mt-2.5" />
+      <CurrentOver className="mt-2.5 lg:flex lg:grow lg:flex-col lg:justify-center" />
     </SectionCard>
   )
 }

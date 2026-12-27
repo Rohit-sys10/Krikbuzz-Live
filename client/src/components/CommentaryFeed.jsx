@@ -146,7 +146,12 @@ function MatchCommentaryFeed({ className, matchId }) {
         </p>
       ) : (
         <div
-          className={cn('space-y-3', expanded && 'max-h-[min(65dvh,40rem)] overflow-y-auto overscroll-contain pr-2')}
+          className={cn(
+            'grid min-w-0 gap-3',
+            expanded
+              ? 'max-h-[min(65dvh,40rem)] overflow-y-auto overscroll-contain pr-2'
+              : 'lg:grid-cols-2 lg:items-start',
+          )}
           role="region"
           tabIndex={expanded ? 0 : undefined}
           aria-label={expanded ? 'Full ball-by-ball commentary' : 'Current and previous over commentary'}
@@ -156,12 +161,12 @@ function MatchCommentaryFeed({ className, matchId }) {
             const battingTeam = batterId && match.teams.find((team) => team.players?.some((player) => player.id === batterId))
 
             return (
-              <section key={group.key} aria-label={`Innings ${group.innings}, over ${group.over}`}>
+              <section key={group.key} className="min-w-0 only:col-span-full" aria-label={`Innings ${group.innings}, over ${group.over}`}>
                 <h3 className="flex items-center gap-2 rounded-md bg-surface-2 px-2.5 py-1 text-xs font-semibold text-foreground/85">
                   <TeamBadge team={battingTeam} compact showCode decorative={false} />
                   <span>{expanded && `Innings ${group.innings} · `}Over {group.over}</span>
                 </h3>
-                <ol className="divide-y divide-line/75" aria-label={`Over ${group.over} deliveries`}>
+                <ol className="max-w-[86ch] divide-y divide-line/75" aria-label={`Over ${group.over} deliveries`}>
                   {group.deliveries.map((ball) => <Delivery key={`${ball.matchId}:${ball.seq}`} ball={ball} />)}
                 </ol>
               </section>

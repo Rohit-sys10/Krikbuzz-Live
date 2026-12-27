@@ -10,7 +10,7 @@ export function MobileScoreBar() {
   if (!view) return null
 
   return (
-    <div className="sticky top-[110px] z-30 -mx-4 mb-4 border-b border-line bg-surface/95 px-4 py-2.5 backdrop-blur-md sm:-mx-6 sm:px-6 lg:hidden">
+    <div className="sticky top-[110px] z-30 -mx-4 mb-4 border-b border-line bg-surface/95 px-4 py-2.5 backdrop-blur-md lg:hidden">
       <div className="flex items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-2.5">
           <TeamBadge team={view.battingTeam} compact />

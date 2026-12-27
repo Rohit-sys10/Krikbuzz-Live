@@ -27,7 +27,7 @@ export function ChatMessage({ message, userId }) {
   const sentAt = new Date(message.createdAt)
 
   return (
-    <li className="flex items-start gap-2 py-2 text-sm [overflow-wrap:anywhere]">
+    <li className="flex items-start gap-2 py-2 text-sm lg:py-1 [overflow-wrap:anywhere]">
       <span className="grid size-8 shrink-0 place-items-center rounded-full bg-surface-2 text-[11px] font-bold text-muted" aria-hidden="true">
         {getInitials(name)}
       </span>
@@ -91,7 +91,7 @@ export function FanChat({ visible }) {
       <div
         ref={list}
         tabIndex={0}
-        className="min-h-16 max-h-48 overflow-y-auto overscroll-contain rounded-lg bg-surface-2/55 px-2 py-1"
+        className="min-h-16 max-h-48 overflow-y-auto overscroll-contain rounded-lg bg-surface-2/55 px-2 py-1 lg:min-h-12 lg:max-h-32"
         aria-label={older ? 'Older chat messages' : 'Recent chat messages'}
         onScroll={() => {
           const node = list.current
@@ -103,7 +103,7 @@ export function FanChat({ visible }) {
             {messages.map((message) => <ChatMessage key={message.id} message={message} userId={userId} />)}
           </ol>
         ) : chat.historyStatus === 'ready' && (
-          <p className="py-4 text-center text-sm text-muted">No messages yet.</p>
+          <p className="py-4 text-center text-sm text-muted lg:py-2.5">No messages yet.</p>
         )}
       </div>
       {(older || chat.hasOlder) && (

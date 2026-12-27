@@ -85,6 +85,42 @@
         'scorecard conversations'
         'commentary commentary';
     }
+
+    .dashboard-stack > section > .card > .card-header {
+      padding-block: 0.75rem;
+    }
+
+    @supports (max-block-size: calc-size(max-content, size + 1rem)) {
+      .dashboard-primary,
+      .dashboard-stack {
+        align-self: stretch;
+      }
+
+      /* Leave unequal rows natural when useful content cannot absorb the difference. */
+      .dashboard-primary {
+        max-block-size: calc-size(max-content, size + 5rem);
+      }
+
+      .dashboard-stack {
+        max-block-size: calc-size(max-content, size + 4rem);
+        grid-template-rows: auto minmax(min-content, 1fr);
+      }
+
+      .dashboard-primary,
+      .dashboard-fill,
+      .dashboard-primary > .card,
+      .dashboard-fill > .card {
+        display: flex;
+        flex-direction: column;
+      }
+
+      .dashboard-primary > .card,
+      .dashboard-fill > .card,
+      .dashboard-primary > .card > .card-body,
+      .dashboard-fill > .card > .card-body {
+        flex: 1 0 auto;
+      }
+    }
   }
 
   .card {

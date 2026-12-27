@@ -38,7 +38,7 @@ export function SectionCard({
           </div>
           {action && <div className="flex min-w-0 items-center justify-end gap-2">{action}</div>}
         </div>
-        <div className={cn('p-4 sm:p-5', bodyClassName)}>{children}</div>
+        <div className={cn('card-body p-4 sm:p-5', bodyClassName)}>{children}</div>
       </div>
     </section>
   )

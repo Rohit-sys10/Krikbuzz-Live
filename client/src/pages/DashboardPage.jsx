@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react'
-import { MessageCircle, MessagesSquare } from 'lucide-react'
+import { MessagesSquare } from 'lucide-react'
 import { AdminControls } from '../components/AdminControls.jsx'
 import { CommentaryFeed } from '../components/CommentaryFeed.jsx'
 import { AskMatch } from '../components/AskMatch.jsx'
@@ -39,20 +39,18 @@ export function DashboardPage() {
         {match ? (
           <>
             <div className="match-dashboard grid min-w-0 items-start gap-4 lg:gap-5">
-              <Scoreboard className="order-1 lg:[grid-area:overview]" />
-              <div className="contents lg:grid lg:min-w-0 lg:gap-5 lg:[grid-area:competition]">
+              <Scoreboard className="order-1 dashboard-primary lg:[grid-area:overview]" />
+              <div className="dashboard-stack order-2 contents md:grid md:min-w-0 md:grid-cols-2 md:gap-4 lg:grid-cols-1 lg:gap-5 lg:[grid-area:competition]">
                 <PredictionCard className="order-2" />
-                <MiniLeaderboard className="order-5" />
+                <MiniLeaderboard className="order-5 dashboard-fill" />
               </div>
-              <PlayerStats className="order-3 lg:[grid-area:scorecard]" />
+              <PlayerStats className="order-3 dashboard-primary lg:[grid-area:scorecard]" />
               <CommentaryFeed className="order-4 lg:[grid-area:commentary]" />
-              <div className="order-6 grid min-w-0 gap-4 lg:gap-5 lg:[grid-area:conversations]">
-                <SectionCard id="chat" title="Fan Chat" icon={MessagesSquare}>
+              <div className="dashboard-stack order-6 grid min-w-0 gap-4 lg:gap-5 lg:[grid-area:conversations]">
+                <SectionCard id="chat" title="Fan Chat" icon={MessagesSquare} bodyClassName="lg:py-3">
                   <FanChat visible />
                 </SectionCard>
-                <SectionCard id="ask" title="Ask the Match" icon={MessageCircle}>
-                  <AskMatch />
-                </SectionCard>
+                <AskMatch />
               </div>
             </div>
 

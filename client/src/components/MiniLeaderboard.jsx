@@ -114,7 +114,7 @@ export function MiniLeaderboard({ className }) {
 
       {rows.length > 0 && (
         <ol
-          className="max-h-72 divide-y divide-line overflow-y-auto pr-1"
+          className="max-h-72 divide-y divide-line overflow-y-auto pr-1 lg:max-h-40"
           tabIndex={0}
           aria-label="Match leaderboard rankings"
         >

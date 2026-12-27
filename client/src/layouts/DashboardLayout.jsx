@@ -14,7 +14,7 @@ export function DashboardLayout({ children, activeNav, onNavigate }) {
 
       <Navbar activeNav={activeNav} onNavigate={onNavigate} />
 
-      <main className="mx-auto w-full max-w-[1440px] px-4 pb-28 pt-4 sm:px-6 lg:px-8 lg:pb-14 lg:pt-6">
+      <main className="mx-auto w-full max-w-[1440px] px-4 pb-28 pt-4 lg:px-8 lg:pb-14 lg:pt-6">
         <MobileScoreBar />
         {children}
       </main>
