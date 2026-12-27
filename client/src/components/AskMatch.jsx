@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
-import { LoaderCircle, Maximize2, MessageCircle, Send, Trash2, X } from 'lucide-react'
+import { LoaderCircle, Maximize2, MessageCircle, Mic, Send, Square, Trash2, Volume2, X } from 'lucide-react'
 import { useStore } from 'zustand'
+import { useAskVoice } from '../hooks/useAskVoice.js'
 import { useAuthStore } from '../stores/authStore.js'
 import { useMatchStore } from '../stores/matchStore.js'
 import { ASK_QUESTION_LIMIT, createAskConversation } from '../stores/askConversation.js'
@@ -12,6 +13,7 @@ const toolButton = 'inline-flex min-h-11 items-center gap-1.5 lg:min-h-9 rounded
 
 const headerTool = 'min-w-10 justify-center'
 const headerToolLabel = 'sr-only sm:not-sr-only lg:sr-only xl:not-sr-only'
+const voiceFocus = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary'
 
 export function AskMatch({ visible = true }) {
   const matchId = useMatchStore((state) => state.activeMatchId)
@@ -51,6 +53,8 @@ function AskConversation({ matchId, cycle, token, userId, cooldown, visible }) {
   const chase = useMatchStore((state) => state.currentMatch?.target > 0)
   const ready = Boolean(token) && cycle != null
   const retrySeconds = useRetryCountdown(conversation.retryAt)
+  const voice = useAskVoice(visible, expanded, draft,
+    !ready || offline || conversation.pending || retrySeconds > 0, conversation.turns)
 
   useEffect(() => () => store.getState().cancel(), [store])
   useLayoutEffect(() => {
@@ -58,6 +62,7 @@ function AskConversation({ matchId, cycle, token, userId, cooldown, visible }) {
   }, [expanded])
 
   function clear() {
+    voice.reset()
     conversation.clear()
     setDraft('')
   }
@@ -71,7 +76,7 @@ function AskConversation({ matchId, cycle, token, userId, cooldown, visible }) {
   }
 
   const common = {
-    ...conversation, ready, offline, draft, setDraft, retrySeconds, submit,
+    ...conversation, ready, offline, draft, setDraft, retrySeconds, submit, voice,
     suggestionOptions: { hasBalls, hasOver, chase, completed, followUp: conversation.turns.length > 0 },
   }
 
@@ -102,6 +107,7 @@ function AskConversation({ matchId, cycle, token, userId, cooldown, visible }) {
       <dialog
         ref={dialog}
         aria-labelledby={headingId}
+        onCancel={() => voice.reset()}
         onClose={() => {
           setExpanded(false)
           if (visible) expandButton.current?.focus({ preventScroll: true })
@@ -116,12 +122,15 @@ function AskConversation({ matchId, cycle, token, userId, cooldown, visible }) {
               </h2>
               <div className="flex items-center gap-1">
                 <ClearButton disabled={!conversation.turns.length && !draft} onClick={clear} />
-                <button type="button" className={toolButton} aria-label="Close conversation" onClick={() => dialog.current.close()}>
+                <button type="button" className={toolButton} aria-label="Close conversation" onClick={() => {
+                  voice.reset()
+                  dialog.current.close()
+                }}>
                   <X size={18} aria-hidden="true" />
                 </button>
               </div>
             </header>
-            <ConversationView {...common} visible expanded />
+            <ConversationView {...common} visible={visible} expanded />
           </div>
         )}
       </dialog>
@@ -155,7 +164,7 @@ function useRetryCountdown(retryAt) {
 
 function ConversationView({
   turns, pending, send, retry, ready, offline, draft, setDraft, retrySeconds, submit,
-  suggestionOptions, visible, expanded = false,
+  suggestionOptions, voice, visible, expanded = false,
 }) {
   const list = useRef(null)
   const input = useRef(null)
@@ -165,6 +174,17 @@ function ConversationView({
   const noticeId = useId()
   const sendingBlocked = !ready || offline || pending || retrySeconds > 0
   const suggestions = askSuggestions({ ...suggestionOptions, expanded })
+  const prefix = draft && !/\s$/.test(draft) ? `${draft} ` : draft
+  const MicIcon = voice.recognizing ? Square : Mic
+
+  function transcribe() {
+    voice.toggleListening((transcript) => {
+      const spoken = transcript.slice(0, ASK_QUESTION_LIMIT - prefix.length)
+        .replace(/[\uD800-\uDBFF]$/, '').trimEnd()
+      if (spoken) setDraft(prefix + spoken)
+      input.current?.focus({ preventScroll: true })
+    })
+  }
 
   function latest() {
     if (list.current) list.current.scrollTop = list.current.scrollHeight
@@ -207,6 +227,7 @@ function ConversationView({
                 <AskTurn
                   key={turn.id}
                   turn={turn}
+                  voice={visible && voice.canSpeak ? voice : undefined}
                   canRetry={!sendingBlocked}
                   onRetry={() => {
                     if (index === turns.length - 1) void retry(turn.id)
@@ -258,11 +279,25 @@ function ConversationView({
             disabled={!ready}
             aria-describedby={retrySeconds > 0 || offline ? noticeId : undefined}
           />
+          {visible && voice.canListen && (
+            <button
+              type="button"
+              className={cn('btn btn-secondary w-11 shrink-0 px-0!', voiceFocus, voice.recognizing && 'text-primary')}
+              aria-label={voice.recognizing ? 'Cancel voice input' : 'Start voice input'}
+              disabled={!voice.recognizing && (sendingBlocked || prefix.length >= ASK_QUESTION_LIMIT)}
+              onClick={transcribe}
+            >
+              <MicIcon size={16} aria-hidden="true" />
+            </button>
+          )}
           <button type="submit" className="btn btn-primary shrink-0 disabled:opacity-50" aria-label="Send question"
             disabled={sendingBlocked || !draft.trim()} aria-busy={pending}>
             <Send size={16} aria-hidden="true" />
           </button>
         </div>
+        <p role="status" className={visible && voice.notice ? 'mt-2 text-xs text-muted' : 'sr-only'}>
+          {visible ? voice.notice : ''}
+        </p>
         {(retrySeconds > 0 || offline) && (
           <p id={noticeId} className="mt-2 text-xs text-muted" role="status">
             {offline ? 'You are offline. Reconnect to send a question.' : `You can send another question in ${retrySeconds}s.`}
@@ -273,9 +308,11 @@ function ConversationView({
   )
 }
 
-export function AskTurn({ turn, canRetry, onRetry, latest }) {
+export function AskTurn({ turn, canRetry, onRetry, latest, voice }) {
   const pending = turn.status === 'pending'
   const ai = turn.status === 'verified'
+  const playing = voice?.playingId === turn.id
+  const SpeakerIcon = playing ? Square : Volume2
   return (
     <li className="flex min-w-0 flex-col gap-2">
       <p className="max-w-[92%] self-end whitespace-pre-wrap rounded-lg rounded-br-sm bg-primary/10 px-3 py-2 text-sm leading-relaxed [overflow-wrap:anywhere]">
@@ -283,9 +320,20 @@ export function AskTurn({ turn, canRetry, onRetry, latest }) {
       </p>
       <div className="min-w-0 max-w-[96%] self-start rounded-lg rounded-bl-sm border border-line bg-surface px-3 py-2.5">
         {!pending && (
-          <p className={cn('mb-1 flex items-center gap-1.5 text-xs font-semibold', ai ? 'text-ai' : 'text-muted')}>
-            {turn.label}
-          </p>
+          <div className={cn('mb-1 flex items-center gap-1.5 text-xs font-semibold', ai ? 'text-ai' : 'text-muted')}>
+            <p>{turn.label}</p>
+            {voice && turn.text && turn.status !== 'error' && (
+              <button
+                type="button"
+                className={cn('ml-auto inline-flex size-6 shrink-0 items-center justify-center rounded text-muted hover:bg-surface-2 hover:text-foreground',
+                  voiceFocus, playing && 'text-primary')}
+                aria-label={playing ? 'Stop reading answer' : 'Read answer aloud'}
+                onClick={() => voice.togglePlayback(turn.id, turn.text)}
+              >
+                <SpeakerIcon size={14} aria-hidden="true" />
+              </button>
+            )}
+          </div>
         )}
         {pending ? (
           <p className="flex items-center gap-2 text-sm text-muted">
