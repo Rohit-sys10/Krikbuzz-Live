@@ -15,7 +15,7 @@ export function AuthPage({ mode }) {
   }
 
   return (
-    <AuthLayout>
+    <AuthLayout mode={mode}>
       <AuthForm mode={mode} />
     </AuthLayout>
   )

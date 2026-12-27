@@ -18,12 +18,12 @@ export function BrandMark({ size = 32 }) {
   )
 }
 
-export function Logo({ size = 'md', className }) {
+export function Logo({ size = 'md', markSize, className }) {
   const isLarge = size === 'lg'
 
   return (
     <span className={cn('inline-flex items-center gap-2.5', className)}>
-      <BrandMark size={isLarge ? 42 : 38} />
+      <BrandMark size={markSize ?? (isLarge ? 42 : 38)} />
       <span className="inline-flex items-baseline gap-1 leading-none">
         <span
           className={cn(

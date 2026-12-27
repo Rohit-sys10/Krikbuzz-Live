@@ -1,9 +1,17 @@
+import { Activity, MessageCircle, MessagesSquare, Target } from 'lucide-react'
 import { Logo } from '../components/Logo.jsx'
 import { StatusBadge } from '../components/StatusBadge.jsx'
 import { TeamBadge } from '../components/TeamBadge.jsx'
 import { useMatchView } from '../hooks/useMatchView.js'
 import { useMatchStore } from '../stores/matchStore.js'
 import { getSyncPresentation, matchErrorCopy } from '../utils/matchView.js'
+
+const FEATURES = [
+  { title: 'Live Match', description: 'Follow every ball as it happens.', icon: Activity },
+  { title: 'Predictions', description: 'Predict the next over and earn points.', icon: Target },
+  { title: 'Ask the Match', description: 'Get AI-powered answers grounded in match data.', icon: MessageCircle },
+  { title: 'Fan Chat', description: 'Join the conversation with other fans.', icon: MessagesSquare },
+]
 
 function MatchSnapshotCard() {
   const view = useMatchView()
@@ -15,10 +23,10 @@ function MatchSnapshotCard() {
   const presentation = getSyncPresentation(view?.match, syncStatus, isSyncing, paused)
 
   return (
-    <div className="max-w-lg rounded-xl border border-white/15 bg-surface/85 p-4 sm:p-5">
+    <section aria-labelledby="auth-preview-heading" className="rounded-xl border border-white/15 bg-surface/95 p-4 sm:px-5">
       <div className="flex items-center justify-between gap-3">
         <div>
-          <h2 className="text-base font-bold">Featured Match</h2>
+          <h2 id="auth-preview-heading" className="text-base font-bold">Featured Match</h2>
           <p className="text-xs text-muted">Simulated cricket</p>
         </div>
         <StatusBadge tone={presentation.tone} dot>{presentation.label}</StatusBadge>
@@ -26,17 +34,21 @@ function MatchSnapshotCard() {
 
       {view ? (
         <>
-          <div className="mt-4 flex items-center justify-between gap-4">
+          <div className="mt-3 flex items-center justify-between gap-3">
             <div className="flex min-w-0 items-center gap-3">
               <TeamBadge team={view.battingTeam} showCode />
               <div className="min-w-0">
-                <p className="truncate font-display text-base font-bold leading-tight">{view.battingTeam?.name ?? '—'}</p>
+                <p className="text-xs font-medium text-muted">Batting</p>
+                <p className="font-display text-sm font-bold leading-tight sm:text-base">{view.battingTeam?.name ?? '—'}</p>
                 <p className="text-xs text-muted">{view.inningsLabel} · {view.formatLabel}</p>
               </div>
             </div>
-            <p className="shrink-0 font-display text-4xl font-extrabold leading-none tabular-nums">
-              {view.match.runs}<span className="text-muted">/</span>{view.match.wickets}
-            </p>
+            <div className="shrink-0 text-right tabular-nums">
+              <p className="font-display text-4xl font-extrabold leading-none">
+                {view.match.runs}<span className="text-muted">/</span>{view.match.wickets}
+              </p>
+              <p className="mt-1 text-xs font-semibold text-muted">{view.match.overs} overs</p>
+            </div>
           </div>
 
           <div className="mt-3 flex items-center justify-between gap-3 border-t border-white/15 pt-3 text-xs">
@@ -44,9 +56,7 @@ function MatchSnapshotCard() {
               <TeamBadge team={view.bowlingTeam} compact showCode />
               <span className="truncate">{view.bowlingTeam?.name ?? '—'}</span>
             </span>
-            <span className="shrink-0 font-semibold tabular-nums">
-              {view.match.overs} overs
-            </span>
+            <span className="shrink-0 text-muted">Bowling</span>
           </div>
         </>
       ) : (
@@ -69,43 +79,62 @@ function MatchSnapshotCard() {
           Need {view.runsNeeded} off {view.ballsRemaining} · RRR {view.requiredRunRate}
         </p>
       )}
-    </div>
+    </section>
   )
 }
 
-export function AuthLayout({ children }) {
+export function AuthLayout({ children, mode }) {
+  const showFanIntro = mode !== 'admin-login'
+
   return (
-    <div className="min-h-svh lg:grid lg:grid-cols-[1.05fr_1fr] xl:grid-cols-[1.15fr_1fr]">
-      <aside className="relative hidden overflow-hidden lg:block" aria-label="Krikbuzz Live match day preview">
+    <div className="relative isolate grid min-h-svh grid-cols-1 content-start lg:grid-cols-[54%_46%] lg:grid-rows-[auto_auto] lg:content-center lg:py-7 xl:grid-cols-[56%_44%]">
+      <div className="pointer-events-none absolute inset-x-0 top-0 -z-10 h-80 overflow-hidden lg:inset-x-auto lg:inset-y-0 lg:left-0 lg:h-auto lg:w-[54%] xl:w-[56%]" aria-hidden="true">
         <img
           src="/images/stadium-night.jpg"
           alt=""
-          className="absolute inset-0 h-full w-full object-cover object-[55%_center]"
+          width="756"
+          height="1344"
+          className="h-full w-full object-cover object-[52%_62%] [object-view-box:inset(15%_0_43%)]"
         />
-        <div
-          className="absolute inset-0 bg-linear-to-br from-background/95 via-background/40 to-background/90"
-          aria-hidden="true"
-        />
-        <div className="relative flex h-full min-h-svh flex-col justify-between gap-10 p-10 xl:p-14">
-          <Logo size="lg" />
-          <div className="max-w-xl">
-            <p className="mt-3 text-balance font-display text-4xl font-extrabold leading-[1.05] xl:text-5xl">
-              Every ball. Every over. <span className="block text-primary">All live.</span>
+        <div className="absolute inset-0 bg-[linear-gradient(105deg,#0b1118ed_0%,#0b1118b8_55%,#0b11184d_100%),linear-gradient(to_bottom,transparent_42%,#0b1118_100%)]" />
+      </div>
+
+      <header className={`mx-auto w-full min-w-0 max-w-xl px-4 pt-3 pb-2.5 sm:px-8 lg:col-start-1 lg:row-start-1 lg:max-w-[44rem] lg:px-10 lg:pt-0 lg:pb-5 xl:px-12 ${showFanIntro ? '' : 'lg:self-end'}`}>
+        <Logo size="lg" markSize={50} className="align-top" />
+        {showFanIntro && (
+          <div className="mt-3 max-w-none lg:mt-6">
+            <p className="font-display text-[clamp(1.625rem,4.8vw,2.25rem)] font-extrabold leading-[1.1] tracking-tight text-foreground lg:text-[clamp(2rem,3.15vw,2.875rem)]">
+              Don&apos;t just watch the match. <span className="block text-primary">Be part of it.</span>
             </p>
-            <p className="mt-4 max-w-md text-pretty text-base leading-relaxed text-foreground">
-              Real-time scores, ball-by-ball action and fan predictions.
+            <p className="mt-2 max-w-md text-pretty text-sm text-foreground/90 lg:mt-3 lg:text-base">
+              Follow every ball, make your predictions and get closer to the game.
             </p>
           </div>
-          <MatchSnapshotCard />
-        </div>
-      </aside>
+        )}
+      </header>
 
-      <main className="flex min-h-svh flex-col px-4 py-6 sm:px-8 lg:justify-center lg:px-12 xl:px-20">
-        <div className="mx-auto mb-7 flex w-full max-w-sm lg:hidden">
-          <Logo size="lg" />
+      <main className="flex min-w-0 items-center justify-center px-4 pb-5 sm:px-8 lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:px-8 lg:py-0 xl:px-12">
+        <div className="w-full max-w-[27rem] rounded-2xl border border-line bg-surface/95 p-4 shadow-xl shadow-background/30 sm:p-7">
+          {children}
         </div>
-        <div className="mx-auto w-full max-w-sm">{children}</div>
       </main>
+
+      <aside aria-label={showFanIntro ? 'Krikbuzz Live match preview and features' : 'Krikbuzz Live match preview'} className="mx-auto grid w-full min-w-0 max-w-xl content-start gap-4 px-4 pb-6 sm:px-8 lg:col-start-1 lg:row-start-2 lg:max-w-[44rem] lg:px-10 lg:pb-0 xl:px-12">
+        {showFanIntro && (
+          <ul aria-label="Krikbuzz Live features" className="grid grid-cols-2 gap-2.5 sm:gap-3">
+            {FEATURES.map(({ title, description, icon: Icon }) => (
+              <li key={title} className="flex min-w-0 items-start gap-2 rounded-lg border border-white/10 bg-background/85 p-2.5 sm:gap-2.5 sm:p-3">
+                <Icon size={17} className="mt-0.5 shrink-0 text-primary" aria-hidden="true" />
+                <div className="min-w-0">
+                  <p className="text-sm font-bold leading-snug">{title}</p>
+                  <p className="mt-0.5 text-xs leading-snug text-muted">{description}</p>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+        <MatchSnapshotCard />
+      </aside>
     </div>
   )
 }

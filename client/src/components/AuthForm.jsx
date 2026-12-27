@@ -7,7 +7,8 @@ import { validateAuthForm } from '../utils/validation.js'
 
 const COPY = {
   'fan-login': {
-    title: 'Sign in',
+    title: 'Welcome to the match.',
+    subtitle: 'Sign in to join the action.',
     submit: 'Sign in',
     submitting: 'Signing in…',
   },
@@ -32,7 +33,7 @@ function PasswordToggle({ visible, onToggle, label }) {
       onClick={onToggle}
       aria-label={visible ? `Hide ${label}` : `Show ${label}`}
       aria-pressed={visible}
-      className="absolute inset-y-1 right-1 inline-flex w-10 items-center justify-center rounded-lg text-muted transition-colors hover:text-foreground"
+      className="absolute inset-y-0 right-0 inline-flex w-12 items-center justify-center rounded-lg text-muted transition-colors hover:text-foreground"
     >
       {visible ? <EyeOff size={18} aria-hidden="true" /> : <Eye size={18} aria-hidden="true" />}
     </button>
@@ -115,10 +116,11 @@ export function AuthForm({ mode }) {
 
   return (
     <div>
-      <header className="mb-7">
-        <h1 id={headingId} className="mt-2 text-3xl font-extrabold leading-tight sm:text-[2rem]">
+      <header className="mb-4 sm:mb-6">
+        <h1 id={headingId} className="text-balance text-[1.375rem] font-extrabold leading-tight tracking-tight sm:text-[2rem]">
           {copy.title}
         </h1>
+        {copy.subtitle && <p className="mt-2 text-sm text-muted">{copy.subtitle}</p>}
       </header>
 
       {serverError && (
@@ -142,7 +144,7 @@ export function AuthForm({ mode }) {
         onSubmit={handleSubmit}
         noValidate
         aria-labelledby={headingId}
-        className="flex flex-col gap-4"
+        className="flex flex-col gap-3.5 sm:gap-4"
       >
         {isSignup && (
           <div>
@@ -153,7 +155,7 @@ export function AuthForm({ mode }) {
               id="auth-name"
               name="name"
               type="text"
-              className="field"
+              className="field h-12 bg-background/75"
               placeholder="Cricket Fan"
               autoComplete="name"
               value={values.name}
@@ -178,7 +180,7 @@ export function AuthForm({ mode }) {
             id="auth-email"
             name="email"
             type="email"
-            className="field"
+            className="field h-12 bg-background/75"
             placeholder="fan@example.com"
             inputMode="email"
             autoComplete="email"
@@ -206,7 +208,7 @@ export function AuthForm({ mode }) {
               id="auth-password"
               name="password"
               type={showPassword ? 'text' : 'password'}
-              className="field pr-12"
+              className="field h-12 bg-background/75 pr-12"
               placeholder={isSignup ? 'At least 8 characters' : 'Enter your password'}
               autoComplete={isSignup ? 'new-password' : 'current-password'}
               value={values.password}
@@ -246,7 +248,7 @@ export function AuthForm({ mode }) {
                 id="auth-confirm-password"
                 name="confirmPassword"
                 type={showConfirm ? 'text' : 'password'}
-                className="field pr-12"
+                className="field h-12 bg-background/75 pr-12"
                 placeholder="Re-enter your password"
                 autoComplete="new-password"
                 value={values.confirmPassword}
@@ -269,10 +271,10 @@ export function AuthForm({ mode }) {
           </div>
         )}
 
-        <button type="submit" className="btn btn-primary mt-2 w-full" aria-busy={submitting} disabled={submitting}>
+        <button type="submit" className="btn btn-primary mt-1 h-12 w-full" aria-busy={submitting} disabled={submitting}>
           {submitting ? (
             <>
-              <Loader2 size={17} className="animate-spin" aria-hidden="true" />
+              <Loader2 size={17} className="motion-safe:animate-spin" aria-hidden="true" />
               {copy.submitting}
             </>
           ) : (
@@ -281,18 +283,15 @@ export function AuthForm({ mode }) {
         </button>
       </form>
 
-      <footer className="mt-6 flex flex-col gap-3 text-sm">
+      <footer className="mt-4 flex flex-col gap-2.5 border-t border-line pt-4 text-sm">
         {mode === 'fan-login' && (
           <>
-            <p className="text-muted">
-              New to Krikbuzz Live?{' '}
-              <Link to="/signup" className="font-semibold text-primary hover:underline">
-                Create a fan account
-              </Link>
-            </p>
+            <Link to="/signup" className="btn btn-secondary h-12 w-full border-primary/45 bg-transparent text-primary">
+              Create a fan account
+            </Link>
             <Link
               to="/admin/login"
-              className="inline-flex w-fit items-center gap-1.5 text-xs font-medium text-muted transition-colors hover:text-foreground"
+              className="inline-flex min-h-10 w-fit items-center gap-1.5 rounded-md text-xs font-medium text-muted transition-colors hover:text-foreground"
             >
               <ShieldCheck size={14} aria-hidden="true" />
               Administrator sign in
